@@ -1,0 +1,515 @@
+/* GENTLEMAN: aplicativo web (sem etapa de build). Backend: Supabase. */
+(function () {
+  'use strict';
+  const C = window.GENTLEMAN_CONFIG;
+  const sb = window.supabase.createClient(C.SUPABASE_URL, C.SUPABASE_KEY, {
+    auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
+  });
+
+  // ---------- utilidades ----------
+  const $ = (s, r = document) => r.querySelector(s);
+  const app = $('#app');
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('show'), 3200); }
+  const pd = (s) => { if (!s) return null; const [y, m, d] = String(s).slice(0, 10).split('-').map(Number); return new Date(y, m - 1, d); };
+  const fmt = (d) => d.toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' });
+  const fmtShort = (d) => d.toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' });
+  const today0 = () => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate()); };
+  const dayDiff = (a, b) => Math.round((a - b) / 86400000);
+  const REL = ['esposa/namorada/companheira', 'mãe', 'pai', 'filho(a)', 'irmão(ã)', 'avô/avó', 'amigo(a)', 'colega/profissional', 'outro'];
+  const KINDS = { aniversario: 'Aniversário', relacionamento: 'Data de relacionamento', comemorativa: 'Data comemorativa', compromisso: 'Compromisso', lembrete: 'Lembrete personalizado' };
+  const CATS = ['Bom dia', 'Boa noite', 'Aniversário', 'Agradecimento', 'Pedido de desculpas', 'Demonstração de carinho', 'Conquista', 'Data comemorativa', 'Mensagem espontânea', 'Apoio em momento difícil', 'Convite', 'Declaração'];
+  const ICONS = {
+    home: '<path d="M3 11l9-8 9 8v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>',
+    ai: '<path d="M21 12a8 8 0 0 1-11.6 7.1L3 21l1.9-6.4A8 8 0 1 1 21 12z"/>',
+    people: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14c2.3.6 3.5 2.4 3.5 6"/>',
+    cal: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+    plan: '<path d="M20 12v9H4v-9M2 7h20v5H2zM12 21V7M12 7S9 7 8 5.5 9 2.5 10.5 3.5 12 7 12 7zm0 0s3 0 4-1.5S15 2.5 13.5 3.5 12 7 12 7z"/>',
+    msg: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>',
+    club: '<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>',
+    user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/>',
+    cfg: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+    admin: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>'
+  };
+  const ico = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[k]}</svg>`;
+  const errMsg = (e) => (e && (e.message || e.error_description)) || 'Algo deu errado. Tente novamente.';
+  const traduz = (m) => ({
+    'Invalid login credentials': 'E-mail ou senha incorretos.',
+    'User already registered': 'Este e-mail já tem uma conta. Entre ou recupere a senha.',
+    'Email not confirmed': 'Confirme seu e-mail pelo link que enviamos antes de entrar.',
+    'Password should be at least 6 characters.': 'A senha precisa ter pelo menos 8 caracteres.'
+  }[m] || m);
+  // markdown mínimo e seguro (escapa antes)
+  function md(t) {
+    const lines = esc(t).split('\n'); let out = '', ul = false;
+    for (const l of lines) {
+      const li = l.match(/^\s*[-*]\s+(.*)/);
+      if (li) { if (!ul) { out += '<ul>'; ul = true; } out += `<li>${inl(li[1])}</li>`; continue; }
+      if (ul) { out += '</ul>'; ul = false; }
+      if (/^###\s/.test(l)) out += `<h3>${inl(l.slice(4))}</h3>`;
+      else if (/^##\s/.test(l)) out += `<h2>${inl(l.slice(3))}</h2>`;
+      else if (/^#\s/.test(l)) out += `<h2>${inl(l.slice(2))}</h2>`;
+      else if (l.trim()) out += `<p>${inl(l)}</p>`;
+    }
+    return out + (ul ? '</ul>' : '');
+  }
+  const inl = (s) => s.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\*(.+?)\*/g, '<i>$1</i>');
+  async function copy(text) { try { await navigator.clipboard.writeText(text); toast('Copiado.'); } catch { toast('Não foi possível copiar. Selecione o texto manualmente.'); } }
+
+  // ---------- estado ----------
+  const S = { user: null, profile: null, plans: [], people: [], events: [], route: 'inicio', recovery: false, busy: false, chat: [], aiUsed: 0 };
+
+  // ---------- autenticação ----------
+  function authView(mode = 'login', note = '') {
+    const t = { login: 'Entrar', signup: 'Criar conta', forgot: 'Recuperar senha', recovery: 'Nova senha' }[mode];
+    app.innerHTML = `<div class="auth"><div class="card">
+      <div class="brand"><span class="logo">GENTLEMAN</span><p>Esteja presente. Demonstre. Surpreenda.</p></div>
+      <h2>${t}</h2>
+      <form id="af" novalidate>
+        ${mode === 'signup' ? '<label for="nm">Seu nome</label><input id="nm" autocomplete="name" required>' : ''}
+        ${mode !== 'recovery' ? '<label for="em">E-mail</label><input id="em" type="email" autocomplete="email" required>' : ''}
+        ${mode === 'login' || mode === 'signup' || mode === 'recovery' ? `<label for="pw">${mode === 'recovery' ? 'Nova senha' : 'Senha'}</label><input id="pw" type="password" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}" minlength="8" required>` : ''}
+        ${mode === 'signup' ? '<p class="small muted">Mínimo de 8 caracteres. Seus dados são privados e só você os acessa. Ao criar a conta você concorda com o tratamento dos dados descrito em <a href="#privacidade" id="pv">Privacidade</a>.</p>' : ''}
+        <div id="am">${note ? `<div class="msg ok">${esc(note)}</div>` : ''}</div>
+        <p><button class="btn" style="width:100%" id="ab">${t}</button></p>
+      </form>
+      <p class="small" style="text-align:center">
+        ${mode === 'login' ? '<a href="#" data-m="signup">Criar conta</a> · <a href="#" data-m="forgot">Esqueci a senha</a>' : '<a href="#" data-m="login">Voltar para entrar</a>'}
+      </p></div></div>`;
+    app.querySelectorAll('[data-m]').forEach((a) => a.onclick = (e) => { e.preventDefault(); authView(a.dataset.m); });
+    const pv = $('#pv'); if (pv) pv.onclick = (e) => { e.preventDefault(); privacyModal(); };
+    $('#af').onsubmit = async (e) => {
+      e.preventDefault();
+      const am = $('#am'), ab = $('#ab'); const g = (id) => ($('#' + id) ? $('#' + id).value.trim() : '');
+      const email = g('em'), pw = $('#pw') ? $('#pw').value : '';
+      const bad = (m) => { am.innerHTML = `<div class="msg err">${esc(m)}</div>`; };
+      if (mode !== 'recovery' && !/^\S+@\S+\.\S+$/.test(email)) return bad('Informe um e-mail válido.');
+      if (['signup', 'recovery'].includes(mode) && pw.length < 8) return bad('A senha precisa ter pelo menos 8 caracteres.');
+      if (mode === 'login' && !pw) return bad('Informe sua senha.');
+      if (mode === 'signup' && !g('nm')) return bad('Informe seu nome.');
+      ab.disabled = true; ab.innerHTML = '<span class="spin"></span>';
+      try {
+        if (mode === 'login') { const { error } = await sb.auth.signInWithPassword({ email, password: pw }); if (error) throw error; }
+        else if (mode === 'signup') {
+          const { data, error } = await sb.auth.signUp({ email, password: pw, options: { data: { full_name: g('nm') }, emailRedirectTo: location.origin + location.pathname } });
+          if (error) throw error;
+          if (!data.session) return authView('login', 'Conta criada. Enviamos um link de confirmação para o seu e-mail. Confirme e depois entre.');
+        } else if (mode === 'forgot') {
+          const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+          if (error) throw error;
+          return authView('login', 'Se o e-mail estiver cadastrado, você receberá um link para criar uma nova senha.');
+        } else if (mode === 'recovery') {
+          const { error } = await sb.auth.updateUser({ password: pw }); if (error) throw error;
+          S.recovery = false; toast('Senha alterada.'); await boot();
+        }
+      } catch (er) { bad(traduz(errMsg(er))); ab.disabled = false; ab.textContent = t; }
+    };
+  }
+
+  function privacyModal() {
+    modal(`<h2>Privacidade e seus dados</h2>
+      <p>O Gentleman guarda as informações que você cadastra (pessoas, datas, planos e mensagens) em um banco protegido. Cada conta só acessa os próprios dados.</p>
+      <p>Quando você usa a IA, o texto que você escreve e, se você permitir nas Configurações, os dados <b>da pessoa selecionada</b> (nome, gostos, preferências) são enviados a um provedor externo de inteligência artificial para gerar a resposta. Datas de nascimento e observações pessoais não são enviadas.</p>
+      <p>Nenhum dado é compartilhado com parceiros comerciais. Você pode editar ou excluir tudo, e excluir sua conta inteira em Configurações, conforme a LGPD.</p>
+      <p><button class="btn" data-close>Entendi</button></p>`);
+  }
+  function modal(html) {
+    const m = document.createElement('div'); m.className = 'modal'; m.innerHTML = `<div class="card" role="dialog" aria-modal="true">${html}</div>`;
+    m.onclick = (e) => { if (e.target === m || e.target.dataset.close !== undefined) m.remove(); };
+    document.body.appendChild(m); return m;
+  }
+  function confirmBox(text, onYes, yes = 'Excluir') {
+    const m = modal(`<p>${esc(text)}</p><div class="row"><button class="btn danger" id="cy">${yes}</button><button class="btn ghost" data-close>Cancelar</button></div>`);
+    $('#cy', m).onclick = async () => { m.remove(); await onYes(); };
+  }
+
+  // ---------- dados ----------
+  async function loadAll() {
+    const [p, pe, ev, pl] = await Promise.all([
+      sb.from('profiles').select('*').eq('id', S.user.id).single(),
+      sb.from('people').select('*').order('name'),
+      sb.from('events').select('*').order('event_date'),
+      sb.from('subscription_plans').select('*').order('sort_order')
+    ]);
+    if (p.error) throw p.error;
+    S.profile = p.data; S.people = pe.data || []; S.events = ev.data || []; S.plans = pl.data || [];
+    const u = await sb.rpc('ai_usage_this_month'); S.aiUsed = u.data || 0;
+  }
+  const plan = () => S.plans.find((x) => x.id === S.profile.plan_id) || { name: 'Free', monthly_ai_limit: 20 };
+  const person = (id) => S.people.find((p) => p.id === id);
+
+  // próximas ocorrências (aniversários, datas da pessoa e eventos)
+  function occurrences(horizon = 60) {
+    const t = today0(), out = [];
+    const push = (title, date, who, kind, rem, key) => {
+      if (!date) return; const yearly = key.yearly;
+      let d = new Date(date);
+      if (yearly) { d = new Date(t.getFullYear(), date.getMonth(), date.getDate()); if (d < t) d = new Date(t.getFullYear() + 1, date.getMonth(), date.getDate()); }
+      const diff = dayDiff(d, t); if (diff < 0 || diff > horizon) return;
+      out.push({ title, date: d, diff, who, kind, alert: rem.includes(diff), id: key.id });
+    };
+    for (const p of S.people) {
+      const rem = S.profile.default_reminder_days || [7, 1, 0];
+      push(`Aniversário de ${p.nickname || p.name}`, pd(p.birth_date), p, 'aniversario', rem, { yearly: true });
+      push(`Data de relacionamento com ${p.nickname || p.name}`, pd(p.relationship_date), p, 'relacionamento', rem, { yearly: true });
+    }
+    for (const e of S.events) push(e.title, pd(e.event_date), person(e.person_id), e.kind, e.reminder_days || [], { yearly: e.recurs_yearly, id: e.id });
+    return out.sort((a, b) => a.diff - b.diff);
+  }
+  const dueTxt = (d) => (d === 0 ? 'Hoje' : d === 1 ? 'Amanhã' : `Em ${d} dias`);
+
+  // ---------- shell ----------
+  const NAV = [['inicio', 'Início', 'home'], ['ai', 'Gentleman AI', 'ai'], ['pessoas', 'Pessoas importantes', 'people'], ['calendario', 'Calendário', 'cal'], ['planejador', 'Planejador', 'plan'], ['mensagens', 'Mensagens', 'msg'], ['clube', 'Gentleman Club', 'club'], ['perfil', 'Meu perfil', 'user'], ['config', 'Configurações', 'cfg']];
+  function shell() {
+    const nav = [...NAV]; if (S.profile.is_admin) nav.push(['admin', 'Administração', 'admin']);
+    const links = (cls) => nav.map(([k, l, i]) => `<a href="#${k}" class="${S.route === k ? 'on' : ''}">${ico(i)}<span>${cls ? l.replace('Pessoas importantes', 'Pessoas').replace('Gentleman AI', 'IA').replace('Gentleman Club', 'Clube').replace('Configurações', 'Ajustes').replace('Administração', 'Admin') : l}</span></a>`).join('');
+    app.innerHTML = `<div class="shell"><aside class="side"><span class="logo">GENTLEMAN</span><nav class="nav">${links(false)}</nav></aside>
+      <main class="main" id="view" tabindex="-1"></main></div><nav class="bottom" aria-label="Navegação">${links(true)}</nav>`;
+  }
+  const VIEWS = {};
+  async function render() {
+    if (!S.user) return;
+    const r = (location.hash || '#inicio').slice(1).split('?')[0];
+    S.route = VIEWS[r] && (r !== 'admin' || S.profile.is_admin) ? r : 'inicio';
+    shell();
+    const v = $('#view');
+    try { await VIEWS[S.route](v); } catch (e) { v.innerHTML = `<div class="msg err">Não foi possível carregar esta área. ${esc(errMsg(e))}</div>`; }
+    window.scrollTo(0, 0);
+  }
+  const head = (t, sub, extra = '') => `<div class="top"><div><h1>${t}</h1>${sub ? `<p class="muted">${sub}</p>` : ''}</div>${extra}</div>`;
+
+  // ---------- início ----------
+  VIEWS.inicio = async (v) => {
+    const occ = occurrences(60), alerts = occ.filter((o) => o.alert);
+    const name = (S.profile.full_name || '').split(' ')[0];
+    v.innerHTML = head(`Olá, ${esc(name)}`, 'Esteja presente. Demonstre. Surpreenda.') +
+      (alerts.length ? `<div class="card gold" style="margin-bottom:1rem"><h3>Lembretes de hoje</h3>${alerts.map((o) => `<div class="item"><div><b>${esc(o.title)}</b><div class="small muted">${dueTxt(o.diff)} · ${fmt(o.date)}</div></div><a class="btn sm" href="#planejador?p=${o.who ? o.who.id : ''}">Planejar</a></div>`).join('')}</div>` : '') +
+      `<div class="grid">
+        <div class="card"><div class="stat">${S.people.length}</div><p class="muted">pessoas importantes</p></div>
+        <div class="card"><div class="stat">${occ.length}</div><p class="muted">acontecimentos nos próximos 60 dias</p></div>
+        <div class="card"><div class="stat">${S.aiUsed}/${plan().monthly_ai_limit}</div><p class="muted">interações de IA neste mês (${esc(plan().name)})</p></div>
+      </div>
+      <div class="card" style="margin-top:1rem"><h3>Próximos acontecimentos</h3>
+      ${occ.length ? occ.slice(0, 6).map((o) => `<div class="item"><div><b>${esc(o.title)}</b><div class="small muted">${fmt(o.date)}</div></div><span class="tag ${o.diff <= 7 ? 'gold' : ''}">${dueTxt(o.diff)}</span></div>`).join('') :
+        `<div class="empty"><b>Nada nos próximos 60 dias</b>Cadastre uma pessoa com a data de aniversário e o Gentleman avisa você.<p><a class="btn sm" href="#pessoas">Cadastrar pessoa</a></p></div>`}</div>
+      <div class="grid" style="margin-top:1rem">
+        <a class="card" href="#ai" style="text-decoration:none;color:inherit"><h3>${ico('ai').replace('<svg', '<svg width="18" height="18"')} Gentleman AI</h3><p class="muted">Converse sobre uma situação e receba um caminho prático.</p></a>
+        <a class="card" href="#planejador" style="text-decoration:none;color:inherit"><h3>Planejar uma surpresa</h3><p class="muted">Ocasião, orçamento e gostos viram um plano completo.</p></a>
+        <a class="card" href="#mensagens" style="text-decoration:none;color:inherit"><h3>Escrever uma mensagem</h3><p class="muted">Três versões naturais, prontas para enviar.</p></a>
+      </div>
+      <div class="card" style="margin-top:1rem"><h3>Avisos no navegador</h3><p class="small muted">Os lembretes aparecem aqui quando você abre o Gentleman. Não há envio automático por e-mail ou celular nesta versão.</p>
+      <button class="btn ghost sm" id="nt">Ativar avisos neste navegador</button></div>`;
+    $('#nt').onclick = async () => {
+      if (!('Notification' in window)) return toast('Este navegador não oferece notificações.');
+      const r = await Notification.requestPermission();
+      toast(r === 'granted' ? 'Avisos ativados enquanto o app estiver aberto.' : 'Permissão não concedida.');
+      if (r === 'granted' && alerts.length) new Notification('Gentleman', { body: `${alerts.length} lembrete(s) para hoje` });
+    };
+  };
+
+  // ---------- pessoas ----------
+  const PF = [['nickname', 'Apelido'], ['likes', 'Gostos pessoais'], ['hobbies', 'Hobbies'], ['favorite_flowers', 'Flores favoritas'], ['favorite_foods', 'Chocolates e comidas preferidas'], ['gift_preferences', 'Preferências de presentes'], ['favorite_places', 'Lugares favoritos'], ['important_info', 'Informações importantes'], ['notes', 'Observações pessoais']];
+  VIEWS.pessoas = async (v) => {
+    v.innerHTML = head('Pessoas importantes', 'Quanto mais o Gentleman souber, mais pessoal fica cada sugestão.', '<button class="btn" id="np">Adicionar pessoa</button>') +
+      (S.people.length ? `<div class="grid">${S.people.map((p) => `<div class="card"><h3>${esc(p.name)}</h3><div class="chips"><span class="tag gold">${esc(p.relationship)}</span>${p.birth_date ? `<span class="tag">${fmt(pd(p.birth_date))}</span>` : ''}</div>
+        <p class="small muted">${esc((p.likes || p.hobbies || 'Sem gostos cadastrados').slice(0, 90))}</p>
+        <div class="row"><button class="btn sm ghost" data-v="${p.id}">Ver histórico</button><button class="btn sm ghost" data-e="${p.id}">Editar</button><button class="btn sm danger" data-d="${p.id}">Excluir</button></div></div>`).join('')}</div>` :
+        `<div class="empty"><b>Ninguém cadastrado ainda</b>Comece por quem mais importa: sua esposa, sua mãe, seu melhor amigo.<p><button class="btn sm" id="np2">Adicionar primeira pessoa</button></p></div>`);
+    const open = (id) => personForm(id);
+    $('#np').onclick = () => open(); const n2 = $('#np2'); if (n2) n2.onclick = () => open();
+    v.querySelectorAll('[data-e]').forEach((b) => b.onclick = () => open(b.dataset.e));
+    v.querySelectorAll('[data-v]').forEach((b) => b.onclick = () => personHistory(b.dataset.v));
+    v.querySelectorAll('[data-d]').forEach((b) => b.onclick = () => confirmBox('Excluir esta pessoa? Eventos e planos ligados a ela perdem o vínculo.', async () => {
+      const { error } = await sb.from('people').delete().eq('id', b.dataset.d); if (error) return toast(errMsg(error));
+      toast('Pessoa excluída.'); await loadAll(); render();
+    }));
+  };
+  function personForm(id) {
+    const p = id ? person(id) : {};
+    const m = modal(`<h2>${id ? 'Editar' : 'Nova'} pessoa</h2><form id="pf" novalidate>
+      <div class="grid2"><div><label for="f_name">Nome</label><input id="f_name" value="${esc(p.name)}" required></div>
+      <div><label for="f_rel">Relação</label><select id="f_rel">${REL.map((r) => `<option ${r === p.relationship ? 'selected' : ''}>${r}</option>`).join('')}</select></div>
+      <div><label for="f_bd">Data de nascimento</label><input id="f_bd" type="date" value="${esc(p.birth_date)}"></div>
+      <div><label for="f_rd">Aniversário do relacionamento</label><input id="f_rd" type="date" value="${esc(p.relationship_date)}"></div></div>
+      ${PF.map(([k, l]) => `<label for="f_${k}">${l}</label>${['nickname'].includes(k) ? `<input id="f_${k}" value="${esc(p[k])}">` : `<textarea id="f_${k}" rows="2">${esc(p[k])}</textarea>`}`).join('')}
+      <div id="pfm"></div><div class="row" style="margin-top:1rem"><button class="btn">Salvar</button><button type="button" class="btn ghost" data-close>Cancelar</button></div></form>`);
+    $('#pf', m).onsubmit = async (e) => {
+      e.preventDefault(); const g = (k) => $('#f_' + k, m).value.trim() || null;
+      if (!g('name')) return ($('#pfm', m).innerHTML = '<div class="msg err">Informe o nome.</div>');
+      if (!id && plan().max_people && S.people.length >= plan().max_people) return ($('#pfm', m).innerHTML = `<div class="msg err">O plano ${esc(plan().name)} permite até ${plan().max_people} pessoas.</div>`);
+      const row = { name: g('name'), relationship: $('#f_rel', m).value, birth_date: g('bd'), relationship_date: g('rd') };
+      PF.forEach(([k]) => (row[k] = g(k)));
+      const q = id ? sb.from('people').update(row).eq('id', id) : sb.from('people').insert(row);
+      const { error } = await q; if (error) return ($('#pfm', m).innerHTML = `<div class="msg err">${esc(errMsg(error))}</div>`);
+      m.remove(); toast('Pessoa salva.'); await loadAll(); render();
+    };
+  }
+  async function personHistory(id) {
+    const p = person(id);
+    const [ev, pl, ms] = await Promise.all([sb.from('events').select('*').eq('person_id', id).order('event_date'), sb.from('plans').select('*').eq('person_id', id).order('created_at', { ascending: false }), sb.from('saved_messages').select('*').eq('person_id', id).order('created_at', { ascending: false })]);
+    const list = (rows, f, empty) => rows.data && rows.data.length ? rows.data.map(f).join('') : `<p class="muted small">${empty}</p>`;
+    modal(`<h2>${esc(p.name)}</h2><h3>Datas e ocasiões</h3>${list(ev, (e) => `<div class="item"><span>${esc(e.title)}</span><span class="tag">${fmtShort(pd(e.event_date))}</span></div>`, 'Nenhuma data cadastrada.')}
+      <h3>Planos</h3>${list(pl, (e) => `<div class="item"><span>${esc(e.occasion)}</span><span class="tag">${e.budget ? 'R$ ' + e.budget : ''}</span></div>`, 'Nenhum plano salvo.')}
+      <h3>Mensagens</h3>${list(ms, (e) => `<div class="item"><span class="small">${esc(e.content.slice(0, 120))}</span><span class="tag">${esc(e.category)}</span></div>`, 'Nenhuma mensagem salva.')}
+      <p><button class="btn" data-close>Fechar</button></p>`);
+  }
+
+  // ---------- calendário ----------
+  VIEWS.calendario = async (v) => {
+    const occ = occurrences(366);
+    v.innerHTML = head('Calendário', 'Aniversários, datas especiais e compromissos, com lembretes configuráveis.', '<button class="btn" id="ne">Novo evento</button>') +
+      `<div class="card">${occ.length ? occ.map((o) => `<div class="item"><div><b>${esc(o.title)}</b><div class="small muted">${fmt(o.date)} · ${dueTxt(o.diff)} ${o.alert ? '· <span class="gold">lembrete ativo</span>' : ''}</div></div>
+      ${o.id ? `<div class="row"><button class="btn sm ghost" data-e="${o.id}">Editar</button><button class="btn sm danger" data-d="${o.id}">Excluir</button></div>` : '<span class="tag">da pessoa</span>'}</div>`).join('') :
+        '<div class="empty"><b>Calendário vazio</b>Crie um evento ou cadastre pessoas com datas de aniversário.</div>'}</div>`;
+    $('#ne').onclick = () => eventForm();
+    v.querySelectorAll('[data-e]').forEach((b) => b.onclick = () => eventForm(b.dataset.e));
+    v.querySelectorAll('[data-d]').forEach((b) => b.onclick = () => confirmBox('Excluir este evento?', async () => {
+      const { error } = await sb.from('events').delete().eq('id', b.dataset.d); if (error) return toast(errMsg(error));
+      toast('Evento excluído.'); await loadAll(); render();
+    }));
+  };
+  function eventForm(id) {
+    const e = id ? S.events.find((x) => x.id === id) : { reminder_days: [7, 1, 0], kind: 'compromisso' };
+    const m = modal(`<h2>${id ? 'Editar' : 'Novo'} evento</h2><form id="ef" novalidate>
+      <label for="e_t">Título</label><input id="e_t" value="${esc(e.title)}" required>
+      <div class="grid2"><div><label for="e_k">Tipo</label><select id="e_k">${Object.entries(KINDS).map(([k, l]) => `<option value="${k}" ${k === e.kind ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div><label for="e_d">Data</label><input id="e_d" type="date" value="${esc(e.event_date)}" required></div>
+      <div><label for="e_p">Pessoa</label><select id="e_p"><option value="">Nenhuma</option>${S.people.map((p) => `<option value="${p.id}" ${p.id === e.person_id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
+      <div><label for="e_r">Avisar com antecedência (dias, separados por vírgula)</label><input id="e_r" value="${esc((e.reminder_days || []).join(', '))}" placeholder="15, 7, 1, 0"></div></div>
+      <label><input type="checkbox" id="e_y" style="width:auto" ${e.recurs_yearly ? 'checked' : ''}> Repetir todo ano</label>
+      <label for="e_n">Observações</label><textarea id="e_n" rows="2">${esc(e.notes)}</textarea>
+      <div id="efm"></div><div class="row" style="margin-top:1rem"><button class="btn">Salvar</button><button type="button" class="btn ghost" data-close>Cancelar</button></div></form>`);
+    $('#ef', m).onsubmit = async (ev) => {
+      ev.preventDefault(); const f = (i) => $('#' + i, m);
+      const rem = f('e_r').value.split(',').map((s) => s.trim()).filter(Boolean).map(Number);
+      const bad = (t) => (f('efm').innerHTML = `<div class="msg err">${t}</div>`);
+      if (!f('e_t').value.trim() || !f('e_d').value) return bad('Informe título e data.');
+      if (rem.some((n) => !Number.isInteger(n) || n < 0 || n > 365)) return bad('Antecedência: use números inteiros de 0 a 365, separados por vírgula.');
+      const row = { title: f('e_t').value.trim(), kind: f('e_k').value, event_date: f('e_d').value, person_id: f('e_p').value || null, reminder_days: rem, recurs_yearly: f('e_y').checked, notes: f('e_n').value.trim() || null };
+      const { error } = await (id ? sb.from('events').update(row).eq('id', id) : sb.from('events').insert(row)); if (error) return bad(esc(errMsg(error)));
+      m.remove(); toast('Evento salvo.'); await loadAll(); render();
+    };
+  }
+
+  // ---------- chamada de IA ----------
+  async function askAI(mode, messages, personId) {
+    const { data, error } = await sb.functions.invoke('gentleman-ai', { body: { mode, messages, personId: personId || null } });
+    if (error) {
+      let m = 'Não foi possível falar com a IA agora.';
+      try { const j = await error.context.json(); if (j.error) m = j.error; } catch { /* mantém padrão */ }
+      throw new Error(m);
+    }
+    if (data && data.error) throw new Error(data.error);
+    const u = await sb.rpc('ai_usage_this_month'); S.aiUsed = u.data || S.aiUsed + 1;
+    return data.text;
+  }
+  const personSel = (id = 'sel_p', cur = '') => `<select id="${id}"><option value="">Sem pessoa específica</option>${S.people.map((p) => `<option value="${p.id}" ${p.id === cur ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>`;
+  const aiNote = () => `<p class="small muted">Ao gerar, o texto e os dados da pessoa escolhida (nome, gostos e preferências) são enviados a um provedor de IA. ${S.profile.share_people_with_ai ? '' : '<b>Você desativou o envio de dados de pessoas; as respostas serão mais genéricas.</b>'} Uso no mês: ${S.aiUsed}/${plan().monthly_ai_limit}.</p>`;
+
+  // ---------- Gentleman AI ----------
+  VIEWS.ai = async (v) => {
+    const { data } = await sb.from('ai_messages').select('*').order('created_at', { ascending: false }).limit(30);
+    S.chat = (data || []).reverse().map((m) => ({ role: m.role, content: m.content }));
+    v.innerHTML = head('Gentleman AI', 'Converse livremente sobre relacionamentos, comunicação e atitudes.') +
+      `<div class="card"><div class="chat" id="chat" aria-live="polite"></div>
+      <div class="chips" style="margin:.8rem 0">${['Briguei com minha namorada. Como devo conversar com ela?', 'Quero surpreender minha esposa no aniversário, tenho R$ 100.', 'Minha mãe está passando por uma fase difícil. Como posso ajudar?', 'Quero demonstrar carinho, mas não sei como começar.'].map((s) => `<button class="chip" data-s="${esc(s)}">${esc(s)}</button>`).join('')}</div>
+      <label for="sel_p">Sobre quem é a conversa?</label>${personSel()}
+      <label for="q">Sua mensagem</label><textarea id="q" rows="3" maxlength="3000" placeholder="Escreva aqui…"></textarea>
+      <div class="row" style="margin-top:.6rem"><button class="btn" id="send">Enviar</button><button class="btn ghost sm" id="clr">Limpar conversa</button></div>
+      <div id="aim"></div>${aiNote()}</div>`;
+    const paint = () => { const c = $('#chat'); c.innerHTML = S.chat.length ? S.chat.map((m) => `<div class="bub ${m.role}">${m.role === 'assistant' ? `<div class="md">${md(m.content)}</div>` : esc(m.content)}</div>`).join('') : '<div class="empty"><b>Comece uma conversa</b>Escolha uma sugestão abaixo ou conte o que está acontecendo.</div>'; c.scrollTop = c.scrollHeight; };
+    paint();
+    v.querySelectorAll('[data-s]').forEach((b) => b.onclick = () => { $('#q').value = b.dataset.s; $('#q').focus(); });
+    $('#send').onclick = async () => {
+      const q = $('#q').value.trim(); if (!q) return; const btn = $('#send'); btn.disabled = true; btn.innerHTML = '<span class="spin"></span>'; $('#aim').innerHTML = '';
+      S.chat.push({ role: 'user', content: q }); $('#q').value = ''; paint();
+      try {
+        const out = await askAI('chat', S.chat.slice(-10), $('#sel_p').value);
+        S.chat.push({ role: 'assistant', content: out });
+        await sb.from('ai_messages').insert([{ role: 'user', content: q }, { role: 'assistant', content: out }]);
+        paint();
+      } catch (e) { S.chat.pop(); $('#q').value = q; paint(); $('#aim').innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
+      btn.disabled = false; btn.textContent = 'Enviar';
+    };
+    $('#clr').onclick = () => confirmBox('Apagar todo o histórico desta conversa?', async () => { await sb.from('ai_messages').delete().eq('user_id', S.user.id); S.chat = []; render(); }, 'Apagar');
+  };
+
+  // ---------- planejador ----------
+  VIEWS.planejador = async (v) => {
+    const pre = new URLSearchParams((location.hash.split('?')[1] || '')).get('p') || '';
+    const { data: saved } = await sb.from('plans').select('*').order('created_at', { ascending: false });
+    v.innerHTML = head('Planejador de ocasiões', 'Informe a ocasião e o orçamento. O Gentleman monta um plano realista.') +
+      `<div class="card"><div class="grid2"><div><label for="sel_p">Quem você quer surpreender?</label>${personSel('sel_p', pre)}</div>
+      <div><label for="pl_o">Ocasião</label><input id="pl_o" placeholder="Ex.: aniversário"></div>
+      <div><label for="pl_d">Data</label><input id="pl_d" type="date"></div>
+      <div><label for="pl_b">Orçamento (R$)</label><input id="pl_b" type="number" min="0" step="1" placeholder="150"></div>
+      <div><label for="pl_t">Tipo de surpresa</label><input id="pl_t" placeholder="Ex.: jantar em casa, café da manhã"></div></div>
+      <label for="pl_x">Gostos e observações extras</label><textarea id="pl_x" rows="2" placeholder="Ex.: ela gosta de flores, café e reunir a família"></textarea>
+      <div class="row" style="margin-top:.8rem"><button class="btn" id="gen">Gerar plano</button></div><div id="plm"></div>${aiNote()}</div>
+      <div id="plres"></div>
+      <div class="card" style="margin-top:1rem"><h3>Planos salvos</h3>${saved && saved.length ? saved.map((p) => `<div class="item"><div><b>${esc(p.occasion)}</b><div class="small muted">${p.person_id && person(p.person_id) ? esc(person(p.person_id).name) + ' · ' : ''}${p.budget ? 'R$ ' + p.budget : ''}</div></div><div class="row"><button class="btn sm ghost" data-o="${p.id}">Abrir</button><button class="btn sm danger" data-d="${p.id}">Excluir</button></div></div>`).join('') : '<div class="empty"><b>Nenhum plano salvo</b>Gere um plano e salve para consultar depois.</div>'}</div>`;
+    let last = null;
+    const show = (content, meta) => {
+      $('#plres').innerHTML = `<div class="card gold" style="margin-top:1rem"><div class="md">${md(content)}</div>
+      <label for="adj">Quer ajustar?</label><input id="adj" placeholder="Ex.: mais barato, algo ao ar livre, incluir os filhos">
+      <div class="row" style="margin-top:.7rem"><button class="btn sm" id="adjb">Refazer com ajuste</button><button class="btn sm ghost" id="sv">Salvar plano</button><button class="btn sm ghost" id="cp">Copiar</button></div></div>`;
+      last = { content, meta };
+      $('#cp').onclick = () => copy(content);
+      $('#sv').onclick = async () => { const { error } = await sb.from('plans').insert({ person_id: meta.person || null, occasion: meta.occasion, occasion_date: meta.date || null, budget: meta.budget || null, surprise_type: meta.type || null, extra_info: meta.extra || null, content }); if (error) return toast(errMsg(error)); toast('Plano salvo.'); render(); };
+      $('#adjb').onclick = () => run($('#adj').value.trim());
+    };
+    const run = async (adjust) => {
+      const g = (i) => $('#' + i).value.trim(); const occasion = g('pl_o');
+      if (!occasion) return ($('#plm').innerHTML = '<div class="msg err">Informe a ocasião.</div>');
+      const meta = { person: $('#sel_p').value, occasion, date: g('pl_d'), budget: g('pl_b'), type: g('pl_t'), extra: g('pl_x') };
+      const pn = person(meta.person); const brief = `Ocasião: ${occasion}. ${pn ? 'Para: ' + (pn.nickname || pn.name) + ' (' + pn.relationship + '). ' : ''}${meta.date ? 'Data: ' + fmt(pd(meta.date)) + '. ' : ''}${meta.budget ? 'Orçamento: R$ ' + meta.budget + '. ' : 'Orçamento não informado. '}${meta.type ? 'Tipo de surpresa: ' + meta.type + '. ' : ''}${meta.extra ? 'Gostos e observações: ' + meta.extra : ''}`;
+      const msgs = [{ role: 'user', content: brief }]; if (adjust && last) { msgs.push({ role: 'assistant', content: last.content.slice(0, 3500) }, { role: 'user', content: 'Ajuste pedido: ' + adjust }); }
+      const b = $('#gen'); b.disabled = true; b.innerHTML = '<span class="spin"></span>'; $('#plm').innerHTML = '';
+      try { show(await askAI('plan', msgs, meta.person), meta); } catch (e) { $('#plm').innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
+      b.disabled = false; b.textContent = 'Gerar plano';
+    };
+    $('#gen').onclick = () => run('');
+    v.querySelectorAll('[data-o]').forEach((b) => b.onclick = () => { const p = saved.find((x) => x.id === b.dataset.o); show(p.content, { person: p.person_id, occasion: p.occasion, date: p.occasion_date, budget: p.budget, type: p.surprise_type, extra: p.extra_info }); $('#plres').scrollIntoView({ behavior: 'smooth' }); });
+    v.querySelectorAll('[data-d]').forEach((b) => b.onclick = () => confirmBox('Excluir este plano?', async () => { await sb.from('plans').delete().eq('id', b.dataset.d); render(); }));
+  };
+
+  // ---------- mensagens ----------
+  VIEWS.mensagens = async (v) => {
+    const { data: fav } = await sb.from('saved_messages').select('*').order('created_at', { ascending: false });
+    v.innerHTML = head('Mensagens', 'Escolha a pessoa, a ocasião e o estilo. Você recebe três versões.') +
+      `<div class="card"><div class="grid2"><div><label for="sel_p">Para quem</label>${personSel()}</div>
+      <div><label for="m_c">Ocasião</label><select id="m_c">${CATS.map((c) => `<option>${c}</option>`).join('')}</select></div>
+      <div><label for="m_s">Estilo</label><select id="m_s">${['Carinhoso', 'Elegante', 'Descontraído', 'Bem-humorado', 'Objetivo', 'Formal', 'Sofisticado'].map((c) => `<option>${c}</option>`).join('')}</select></div></div>
+      <label for="m_x">Algo que não pode faltar (opcional)</label><input id="m_x" placeholder="Ex.: mencionar a viagem que fizemos">
+      <div class="row" style="margin-top:.8rem"><button class="btn" id="mg">Gerar mensagens</button></div><div id="mm"></div>${aiNote()}</div><div id="mres"></div>
+      <div class="card" style="margin-top:1rem"><h3>Favoritas</h3>${fav && fav.length ? fav.map((m) => `<div class="item"><div><span class="tag">${esc(m.category)}</span><p class="small" style="white-space:pre-wrap">${esc(m.content)}</p></div><div class="row"><button class="btn sm ghost" data-c="${m.id}">Copiar</button><button class="btn sm danger" data-d="${m.id}">Excluir</button></div></div>`).join('') : '<div class="empty"><b>Sem favoritas</b>Salve as mensagens que você gostar para reutilizar.</div>'}</div>`;
+    $('#mg').onclick = async () => {
+      const b = $('#mg'); b.disabled = true; b.innerHTML = '<span class="spin"></span>'; $('#mm').innerHTML = '';
+      const pid = $('#sel_p').value, pn = person(pid), cat = $('#m_c').value, st = $('#m_s').value;
+      const brief = `Mensagem de "${cat}"${pn ? ' para ' + (pn.nickname || pn.name) + ' (' + pn.relationship + ')' : ''}. Estilo: ${st}.${$('#m_x').value.trim() ? ' Incluir: ' + $('#m_x').value.trim() : ''}`;
+      try {
+        const out = await askAI('message', [{ role: 'user', content: brief }], pid);
+        const parts = out.split(/\n?\s*(?:\*\*)?Vers[ãa]o\s*\d(?:\*\*)?:?\s*/i).map((s) => s.trim()).filter(Boolean);
+        const vers = parts.length > 1 ? parts : [out];
+        $('#mres').innerHTML = vers.map((t, i) => `<div class="card gold" style="margin-top:1rem"><span class="tag gold">Versão ${i + 1}</span><textarea id="vt${i}" rows="4" style="margin-top:.5rem">${esc(t)}</textarea>
+          <div class="row" style="margin-top:.6rem"><button class="btn sm" data-cp="${i}">Copiar</button><button class="btn sm ghost" data-sv="${i}">Salvar nos favoritos</button></div></div>`).join('');
+        $('#mres').querySelectorAll('[data-cp]').forEach((x) => x.onclick = () => copy($('#vt' + x.dataset.cp).value));
+        $('#mres').querySelectorAll('[data-sv]').forEach((x) => x.onclick = async () => { const { error } = await sb.from('saved_messages').insert({ person_id: pid || null, category: cat, style: st, content: $('#vt' + x.dataset.sv).value }); if (error) return toast(errMsg(error)); toast('Salva nos favoritos.'); render(); });
+      } catch (e) { $('#mm').innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
+      b.disabled = false; b.textContent = 'Gerar mensagens';
+    };
+    v.querySelectorAll('[data-c]').forEach((b) => b.onclick = () => copy(fav.find((x) => x.id === b.dataset.c).content));
+    v.querySelectorAll('[data-d]').forEach((b) => b.onclick = () => confirmBox('Excluir esta mensagem?', async () => { await sb.from('saved_messages').delete().eq('id', b.dataset.d); render(); }));
+  };
+
+  // ---------- clube ----------
+  VIEWS.clube = async (v) => {
+    const [o, p] = await Promise.all([sb.from('offers').select('*').eq('active', true), sb.from('partners').select('*').eq('active', true)]);
+    const partners = p.data || [];
+    v.innerHTML = head('Gentleman Club', 'Ofertas de parceiros para as suas ocasiões.') +
+      (o.data && o.data.length ? `<div class="grid">${o.data.map((x) => { const pr = partners.find((y) => y.id === x.partner_id) || {}; return `<div class="card"><span class="tag gold">${x.sponsored ? 'Conteúdo patrocinado' : 'Parceiro'}</span><h3 style="margin-top:.5rem">${esc(x.title)}</h3><p class="small muted">${esc(pr.name)} · ${esc(pr.category)}</p><p>${esc(x.description)}</p></div>`; }).join('')}</div>` :
+        `<div class="empty"><b>Em breve</b>As parcerias com floriculturas, chocolaterias, restaurantes e outras lojas ainda estão sendo construídas. Nenhuma oferta está ativa agora.<br><span class="small">Todo conteúdo patrocinado será identificado e nenhum dado seu é compartilhado sem autorização.</span></div>`) +
+      `<div class="card" style="margin-top:1rem"><h3>Planos</h3><div class="grid">${S.plans.map((x) => `<div class="card ${x.id === S.profile.plan_id ? 'gold' : ''}"><h3>${esc(x.name)}</h3><p class="small muted">${esc(x.description)}</p><ul class="small">${(x.features || []).map((f) => `<li>${esc(f)}</li>`).join('')}</ul>${x.id === S.profile.plan_id ? '<span class="tag ok">Seu plano</span>' : '<span class="tag">Assinatura ainda não disponível</span>'}</div>`).join('')}</div>
+      <p class="small muted">Cobrança por assinatura ainda não foi ativada. Nenhum pagamento é feito nesta versão.</p></div>`;
+  };
+
+  // ---------- perfil ----------
+  VIEWS.perfil = async (v) => {
+    v.innerHTML = head('Meu perfil') + `<div class="card"><form id="pf" novalidate><label for="n">Nome</label><input id="n" value="${esc(S.profile.full_name)}"><label for="e">E-mail</label><input id="e" value="${esc(S.profile.email)}" disabled>
+      <p><span class="tag gold">${esc(plan().name)}</span></p><div id="pm"></div><p><button class="btn">Salvar perfil</button></p></form></div>
+      <div class="card" style="margin-top:1rem"><h3>Alterar senha</h3><form id="pw" novalidate><label for="p1">Nova senha</label><input id="p1" type="password" minlength="8" autocomplete="new-password"><label for="p2">Repita a nova senha</label><input id="p2" type="password" autocomplete="new-password"><div id="pwm"></div><p><button class="btn ghost">Alterar senha</button></p></form></div>`;
+    $('#pf').onsubmit = async (e) => { e.preventDefault(); const n = $('#n').value.trim(); if (!n) return ($('#pm').innerHTML = '<div class="msg err">Informe o nome.</div>'); const { error } = await sb.from('profiles').update({ full_name: n }).eq('id', S.user.id); if (error) return ($('#pm').innerHTML = `<div class="msg err">${esc(errMsg(error))}</div>`); S.profile.full_name = n; toast('Perfil atualizado.'); };
+    $('#pw').onsubmit = async (e) => { e.preventDefault(); const a = $('#p1').value, b = $('#p2').value; const m = $('#pwm'); if (a.length < 8) return (m.innerHTML = '<div class="msg err">Mínimo de 8 caracteres.</div>'); if (a !== b) return (m.innerHTML = '<div class="msg err">As senhas não conferem.</div>'); const { error } = await sb.auth.updateUser({ password: a }); if (error) return (m.innerHTML = `<div class="msg err">${esc(traduz(errMsg(error)))}</div>`); m.innerHTML = '<div class="msg ok">Senha alterada.</div>'; $('#p1').value = $('#p2').value = ''; };
+  };
+
+  // ---------- configurações ----------
+  VIEWS.config = async (v) => {
+    const P = S.profile; const pers = P.ai_personality || [];
+    const chips = (name, opts, cur, multi) => `<div class="chips" data-g="${name}">${opts.map(([k, l]) => `<button type="button" class="chip ${(multi ? cur.includes(k) : cur === k) ? 'on' : ''}" data-k="${k}">${l}</button>`).join('')}</div>`;
+    v.innerHTML = head('Configurações', 'Personalize como o Gentleman AI conversa com você. Você pode mudar quando quiser.') +
+      `<div class="card"><h3>Personalidade da IA</h3><p class="small muted">Escolha uma ou mais.</p>${chips('pers', [['amigo', 'Amigo experiente'], ['conselheiro', 'Conselheiro'], ['assistente', 'Assistente pessoal'], ['especialista', 'Especialista em comunicação']], pers, true)}
+      <h3 style="margin-top:1.2rem">Tom de comunicação</h3>${chips('tone', [['elegante', 'Elegante'], ['descontraido', 'Descontraído'], ['formal', 'Formal'], ['carinhoso', 'Carinhoso'], ['objetivo', 'Objetivo'], ['sofisticado', 'Sofisticado'], ['bem_humorado', 'Bem-humorado']], P.ai_tone, false)}
+      <h3 style="margin-top:1.2rem">Estilo das respostas</h3>${chips('len', [['curtas', 'Curtas'], ['equilibrada', 'Equilibradas'], ['detalhadas', 'Detalhadas']], P.ai_length, false)}
+      <label style="margin-top:1.2rem;text-transform:none;letter-spacing:0;font-size:.95rem;color:var(--fg)"><input type="checkbox" id="sh" style="width:auto" ${P.share_people_with_ai ? 'checked' : ''}> Permitir que a IA use gostos e preferências da pessoa selecionada para personalizar as respostas</label>
+      <label for="rd">Lembretes padrão para aniversários (dias antes, separados por vírgula)</label><input id="rd" value="${esc((P.default_reminder_days || []).join(', '))}">
+      <div id="cm"></div><p><button class="btn" id="cs">Salvar configurações</button></p></div>
+      <div class="card" style="margin-top:1rem"><h3>Privacidade</h3><p class="small muted">Veja como seus dados são usados e enviados à IA.</p><button class="btn ghost sm" id="pv">Ler privacidade</button></div>
+      <div class="card" style="margin-top:1rem"><h3>Conta</h3><div class="row"><button class="btn ghost" id="lo">Encerrar sessão</button><button class="btn danger" id="del">Excluir minha conta</button></div></div>`;
+    const st = { pers: [...pers], tone: P.ai_tone, len: P.ai_length };
+    v.querySelectorAll('[data-g]').forEach((g) => g.querySelectorAll('.chip').forEach((c) => c.onclick = () => {
+      const n = g.dataset.g, k = c.dataset.k;
+      if (n === 'pers') { st.pers = st.pers.includes(k) ? st.pers.filter((x) => x !== k) : [...st.pers, k]; c.classList.toggle('on'); }
+      else { st[n] = k; g.querySelectorAll('.chip').forEach((x) => x.classList.toggle('on', x === c)); }
+    }));
+    $('#cs').onclick = async () => {
+      const rem = $('#rd').value.split(',').map((s) => s.trim()).filter(Boolean).map(Number);
+      if (!st.pers.length) return ($('#cm').innerHTML = '<div class="msg err">Escolha ao menos uma personalidade.</div>');
+      if (rem.some((n) => !Number.isInteger(n) || n < 0 || n > 365)) return ($('#cm').innerHTML = '<div class="msg err">Lembretes: números inteiros de 0 a 365.</div>');
+      const row = { ai_personality: st.pers, ai_tone: st.tone, ai_length: st.len, share_people_with_ai: $('#sh').checked, default_reminder_days: rem };
+      const { error } = await sb.from('profiles').update(row).eq('id', S.user.id); if (error) return ($('#cm').innerHTML = `<div class="msg err">${esc(errMsg(error))}</div>`);
+      Object.assign(S.profile, row); $('#cm').innerHTML = ''; toast('Configurações salvas.');
+    };
+    $('#pv').onclick = privacyModal;
+    $('#lo').onclick = async () => { await sb.auth.signOut(); };
+    $('#del').onclick = () => confirmBox('Excluir sua conta apaga todos os seus dados de forma permanente. Deseja continuar?', async () => {
+      const { error } = await sb.rpc('delete_my_account'); if (error) return toast(errMsg(error));
+      await sb.auth.signOut(); toast('Conta excluída.');
+    }, 'Excluir minha conta');
+  };
+
+  // ---------- administração ----------
+  VIEWS.admin = async (v) => {
+    if (!S.profile.is_admin) return;
+    const [st, us, pa, of, cp, cu, ca, ug, pl] = await Promise.all([sb.rpc('admin_stats'), sb.from('profiles').select('id,full_name,email,plan_id,is_admin,created_at').order('created_at', { ascending: false }), sb.from('partners').select('*').order('created_at', { ascending: false }), sb.from('offers').select('*'), sb.from('coupons').select('*'), sb.from('categories').select('*').order('name'), sb.from('campaigns').select('*'), sb.from('ai_usage').select('*').order('created_at', { ascending: false }).limit(25), sb.from('subscription_plans').select('*').order('sort_order')]);
+    const s = st.data || {};
+    const cell = (x) => `<td>${esc(x)}</td>`;
+    v.innerHTML = head('Administração', 'Área restrita. Os dados dos usuários aparecem apenas como cadastro e uso, nunca o conteúdo pessoal.') +
+      `<div class="grid">${[['users', 'usuários'], ['people', 'pessoas cadastradas'], ['plans', 'planos salvos'], ['ai_calls_30d', 'chamadas de IA (30 dias)'], ['ai_errors_30d', 'erros de IA (30 dias)'], ['partners', 'parceiros']].map(([k, l]) => `<div class="card"><div class="stat">${s[k] ?? 0}</div><p class="muted">${l}</p></div>`).join('')}</div>
+      <div class="card" style="margin-top:1rem"><h3>Usuários</h3><div class="scroll"><table><tr><th>Nome</th><th>E-mail</th><th>Plano</th><th>Desde</th></tr>${(us.data || []).map((u) => `<tr>${cell(u.full_name)}${cell(u.email)}<td><select data-u="${u.id}" style="width:auto">${(pl.data || []).map((p) => `<option value="${p.id}" ${p.id === u.plan_id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></td>${cell(fmtShort(new Date(u.created_at)))}</tr>`).join('')}</table></div></div>
+      <div class="card" style="margin-top:1rem"><h3>Planos e limites de IA</h3><div class="scroll"><table><tr><th>Plano</th><th>IA/mês</th><th>Máx. pessoas</th><th></th></tr>${(pl.data || []).map((p) => `<tr>${cell(p.name)}<td><input type="number" min="0" value="${p.monthly_ai_limit}" id="lim_${p.id}" style="width:90px"></td><td><input type="number" min="0" value="${p.max_people ?? ''}" id="mp_${p.id}" style="width:90px" placeholder="sem limite"></td><td><button class="btn sm ghost" data-pl="${p.id}">Salvar</button></td></tr>`).join('')}</table></div></div>
+      <div class="card" style="margin-top:1rem"><h3>Parceiros</h3>
+        <form id="paf" class="grid2" novalidate><div><label for="pa_n">Nome</label><input id="pa_n"></div><div><label for="pa_c">Categoria</label><select id="pa_c">${(cu.data || []).map((c) => `<option>${esc(c.name)}</option>`).join('')}</select></div><div><label for="pa_s">Site</label><input id="pa_s" placeholder="https://"></div><div><label for="pa_d">Descrição</label><input id="pa_d"></div><div style="align-self:end"><button class="btn sm">Cadastrar parceiro</button></div></form>
+        <div id="pam"></div>${(pa.data || []).length ? (pa.data).map((p) => `<div class="item"><div><b>${esc(p.name)}</b><div class="small muted">${esc(p.category)} · ${p.active ? 'ativo' : 'inativo'}</div></div><div class="row"><button class="btn sm ghost" data-po="${p.id}">Nova oferta</button><button class="btn sm danger" data-pd="${p.id}">Excluir</button></div></div>`).join('') : '<p class="muted small">Nenhum parceiro cadastrado.</p>'}</div>
+      <div class="card" style="margin-top:1rem"><h3>Ofertas, cupons e campanhas</h3><p class="small muted">Ofertas: ${(of.data || []).length} · Cupons: ${(cp.data || []).length} · Campanhas: ${(ca.data || []).length}. Cadastre ofertas a partir de um parceiro.</p>
+        ${(of.data || []).map((o) => `<div class="item"><div><b>${esc(o.title)}</b><div class="small muted">${esc((pa.data.find((p) => p.id === o.partner_id) || {}).name)} · ${o.active ? 'ativa' : 'inativa'}</div></div><div class="row"><button class="btn sm ghost" data-oc="${o.id}">Novo cupom</button><button class="btn sm ghost" data-ot="${o.id}" data-a="${o.active}">${o.active ? 'Desativar' : 'Ativar'}</button><button class="btn sm danger" data-od="${o.id}">Excluir</button></div></div>`).join('')}
+        ${(cp.data || []).map((c) => `<div class="item"><span>Cupom <b>${esc(c.code)}</b> ${esc(c.discount_label)}</span><button class="btn sm danger" data-cd="${c.id}">Excluir</button></div>`).join('')}
+        <div class="row" style="margin-top:.8rem"><button class="btn sm ghost" id="nc">Nova campanha</button></div>${(ca.data || []).map((c) => `<div class="item"><span>${esc(c.name)} <span class="tag">${esc(c.status)}</span></span><button class="btn sm danger" data-kd="${c.id}">Excluir</button></div>`).join('')}</div>
+      <div class="card" style="margin-top:1rem"><h3>Categorias</h3><div class="chips">${(cu.data || []).map((c) => `<span class="tag gold">${esc(c.name)} <a href="#admin" data-cat="${c.id}" style="color:var(--bad)">×</a></span>`).join('')}</div><div class="row" style="margin-top:.6rem"><input id="cat" placeholder="Nova categoria" style="max-width:240px"><button class="btn sm ghost" id="catb">Adicionar</button></div></div>
+      <div class="card" style="margin-top:1rem"><h3>Uso recente da IA e registros técnicos</h3><div class="scroll"><table><tr><th>Quando</th><th>Recurso</th><th>Provedor</th><th>Resultado</th></tr>${(ug.data || []).map((u) => `<tr>${cell(new Date(u.created_at).toLocaleString('pt-BR'))}${cell(u.feature)}${cell(u.provider)}${cell(u.ok ? 'ok' : 'erro: ' + (u.error || ''))}</tr>`).join('')}</table></div></div>`;
+    const done = async (q, msg) => { const { error } = await q; if (error) return toast(errMsg(error)); toast(msg); render(); };
+    v.querySelectorAll('[data-u]').forEach((x) => x.onchange = () => done(sb.from('profiles').update({ plan_id: x.value }).eq('id', x.dataset.u), 'Plano do usuário atualizado.'));
+    v.querySelectorAll('[data-pl]').forEach((x) => x.onclick = () => { const id = x.dataset.pl, mp = $('#mp_' + id).value; done(sb.from('subscription_plans').update({ monthly_ai_limit: Number($('#lim_' + id).value), max_people: mp === '' ? null : Number(mp) }).eq('id', id), 'Plano atualizado.'); });
+    $('#paf').onsubmit = (e) => { e.preventDefault(); const n = $('#pa_n').value.trim(); if (!n) return ($('#pam').innerHTML = '<div class="msg err">Informe o nome do parceiro.</div>'); done(sb.from('partners').insert({ name: n, category: $('#pa_c').value, website: $('#pa_s').value.trim() || null, description: $('#pa_d').value.trim() || null }), 'Parceiro cadastrado.'); };
+    v.querySelectorAll('[data-pd]').forEach((x) => x.onclick = () => confirmBox('Excluir parceiro e suas ofertas?', () => done(sb.from('partners').delete().eq('id', x.dataset.pd), 'Parceiro excluído.')));
+    v.querySelectorAll('[data-po]').forEach((x) => x.onclick = () => adminForm('Nova oferta', [['t', 'Título'], ['d', 'Descrição'], ['k', 'Tipo de ocasião (ex.: aniversário)']], (f) => done(sb.from('offers').insert({ partner_id: x.dataset.po, title: f.t, description: f.d || null, occasion_kind: f.k || null, sponsored: true }), 'Oferta criada.')));
+    v.querySelectorAll('[data-oc]').forEach((x) => x.onclick = () => adminForm('Novo cupom', [['c', 'Código'], ['l', 'Descrição do desconto'], ['e', 'Validade (AAAA-MM-DD)']], (f) => done(sb.from('coupons').insert({ offer_id: x.dataset.oc, code: f.c, discount_label: f.l || null, expires_at: f.e || null }), 'Cupom criado.')));
+    v.querySelectorAll('[data-ot]').forEach((x) => x.onclick = () => done(sb.from('offers').update({ active: x.dataset.a !== 'true' }).eq('id', x.dataset.ot), 'Oferta atualizada.'));
+    v.querySelectorAll('[data-od]').forEach((x) => x.onclick = () => done(sb.from('offers').delete().eq('id', x.dataset.od), 'Oferta excluída.'));
+    v.querySelectorAll('[data-cd]').forEach((x) => x.onclick = () => done(sb.from('coupons').delete().eq('id', x.dataset.cd), 'Cupom excluído.'));
+    v.querySelectorAll('[data-kd]').forEach((x) => x.onclick = () => done(sb.from('campaigns').delete().eq('id', x.dataset.kd), 'Campanha excluída.'));
+    $('#nc').onclick = () => adminForm('Nova campanha', [['n', 'Nome'], ['s', 'Início (AAAA-MM-DD)'], ['e', 'Fim (AAAA-MM-DD)'], ['o', 'Observações']], (f) => done(sb.from('campaigns').insert({ name: f.n, starts_at: f.s || null, ends_at: f.e || null, notes: f.o || null }), 'Campanha criada.'));
+    $('#catb').onclick = () => { const n = $('#cat').value.trim(); if (n) done(sb.from('categories').insert({ name: n }), 'Categoria adicionada.'); };
+    v.querySelectorAll('[data-cat]').forEach((x) => x.onclick = (e) => { e.preventDefault(); done(sb.from('categories').delete().eq('id', x.dataset.cat), 'Categoria removida.'); });
+  };
+  function adminForm(title, fields, onOk) {
+    const m = modal(`<h2>${title}</h2><form novalidate>${fields.map(([k, l]) => `<label for="af_${k}">${l}</label><input id="af_${k}">`).join('')}<div class="row" style="margin-top:1rem"><button class="btn">Salvar</button><button type="button" class="btn ghost" data-close>Cancelar</button></div></form>`);
+    $('form', m).onsubmit = (e) => { e.preventDefault(); const f = {}; fields.forEach(([k]) => (f[k] = $('#af_' + k, m).value.trim())); if (!f[fields[0][0]]) return toast('Preencha o primeiro campo.'); m.remove(); onOk(f); };
+  }
+
+  // ---------- inicialização ----------
+  async function boot() {
+    const { data } = await sb.auth.getSession();
+    S.user = data.session ? data.session.user : null;
+    if (S.recovery) return authView('recovery');
+    if (!S.user) return authView('login');
+    try { await loadAll(); } catch (e) { app.innerHTML = `<div class="auth"><div class="card"><h2>Não foi possível carregar</h2><p class="muted">${esc(errMsg(e))}</p><button class="btn" onclick="location.reload()">Tentar de novo</button></div></div>`; return; }
+    render();
+  }
+  sb.auth.onAuthStateChange((ev) => {
+    if (ev === 'PASSWORD_RECOVERY') { S.recovery = true; boot(); }
+    else if (ev === 'SIGNED_OUT') { S.user = null; S.profile = null; authView('login'); }
+    else if (ev === 'SIGNED_IN' && !S.user && !S.recovery) boot();
+  });
+  window.addEventListener('hashchange', () => { if (S.user && S.profile) render(); });
+  boot();
+})();

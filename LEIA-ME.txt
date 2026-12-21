@@ -1,0 +1,13 @@
+GENTLEMAN - site estatico (sem build)
+Arquivos: index.html, style.css, app.js, config.js
+Para publicar: envie esta pasta para qualquer hospedagem estatica gratuita
+(GitHub Pages, Cloudflare Pages, Netlify). Nao precisa instalar nada.
+
+Backend ja criado no Supabase (projeto "gentleman"): banco com RLS, autenticacao e a funcao "gentleman-ai".
+
+Pendencias de configuracao externa:
+1) IA: criar chave gratuita no Google AI Studio (Gemini) e cadastrar nos Secrets das Edge Functions do Supabase:
+   AI_PROVIDER=gemini  AI_API_KEY=<sua chave>  (opcional AI_MODEL). Para trocar de provedor: AI_PROVIDER=groq ou openrouter.
+2) Supabase > Authentication > URL Configuration: informar o endereco final do site (Site URL e Redirect URLs).
+3) Tornar alguem administrador (apos criar a conta):
+   update public.profiles set is_admin = true where email = 'SEU_EMAIL';
