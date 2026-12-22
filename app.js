@@ -110,12 +110,13 @@
     modal(`<h2>Privacidade e seus dados</h2>
       <p>O Gentleman guarda as informações que você cadastra (pessoas, datas, planos e mensagens) em um banco protegido. Cada conta só acessa os próprios dados.</p>
       <p>Quando você usa a IA, o texto que você escreve e, se você permitir nas Configurações, os dados <b>da pessoa selecionada</b> (nome, gostos, preferências) são enviados a um provedor externo de inteligência artificial para gerar a resposta. Datas de nascimento e observações pessoais não são enviadas.</p>
-      <p>Nenhum dado é compartilhado com parceiros comerciais. Você pode editar ou excluir tudo, e excluir sua conta inteira em Configurações, conforme a LGPD.</p>
+      <p>No plano gratuito do provedor de IA (Google Gemini), o conteúdo enviado pode ser usado pelo Google para melhorar os produtos dele. Evite escrever informações sensíveis nas conversas com a IA.</p>
+      <p>Nenhum dado pessoal é compartilhado com parceiros comerciais. Ao gerar um cupom, o parceiro recebe apenas o código e a oferta. Você pode editar ou excluir tudo, e excluir sua conta inteira em Configurações, conforme a LGPD.</p>
       <p><button class="btn" data-close>Entendi</button></p>`);
   }
   function modal(html) {
     const m = document.createElement('div'); m.className = 'modal'; m.innerHTML = `<div class="card" role="dialog" aria-modal="true">${html}</div>`;
-    m.onclick = (e) => { if (e.target === m || e.target.dataset.close !== undefined) m.remove(); };
+    m.onclick = (e) => { if (e.target === m || (e.target.closest && e.target.closest('[data-close]'))) m.remove(); };
     document.body.appendChild(m); return m;
   }
   function confirmBox(text, onYes, yes = 'Excluir') {
@@ -159,18 +160,32 @@
   const dueTxt = (d) => (d === 0 ? 'Hoje' : d === 1 ? 'Amanhã' : `Em ${d} dias`);
 
   // ---------- shell ----------
-  const NAV = [['inicio', 'Início', 'home'], ['ai', 'Gentleman AI', 'ai'], ['pessoas', 'Pessoas importantes', 'people'], ['calendario', 'Calendário', 'cal'], ['planejador', 'Planejador', 'plan'], ['mensagens', 'Mensagens', 'msg'], ['clube', 'Gentleman Club', 'club'], ['perfil', 'Meu perfil', 'user'], ['config', 'Configurações', 'cfg']];
+  ICONS.task = '<path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/>';
+  ICONS.more = '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>';
+  const NAV = [['inicio', 'Início', 'home'], ['ai', 'Gentleman AI', 'ai'], ['pessoas', 'Pessoas importantes', 'people'], ['calendario', 'Calendário', 'cal'], ['tarefas', 'Tarefas', 'task'], ['planejador', 'Planejador', 'plan'], ['mensagens', 'Mensagens', 'msg'], ['clube', 'Gentleman Club', 'club'], ['perfil', 'Meu perfil', 'user'], ['config', 'Configurações', 'cfg']];
+  const PRIMARY = ['inicio', 'ai', 'pessoas', 'calendario'];
   function shell() {
     const nav = [...NAV]; if (S.profile.is_admin) nav.push(['admin', 'Administração', 'admin']);
-    const links = (cls) => nav.map(([k, l, i]) => `<a href="#${k}" class="${S.route === k ? 'on' : ''}">${ico(i)}<span>${cls ? l.replace('Pessoas importantes', 'Pessoas').replace('Gentleman AI', 'IA').replace('Gentleman Club', 'Clube').replace('Configurações', 'Ajustes').replace('Administração', 'Admin') : l}</span></a>`).join('');
-    app.innerHTML = `<div class="shell"><aside class="side"><span class="logo">GENTLEMAN</span><nav class="nav">${links(false)}</nav></aside>
-      <main class="main" id="view" tabindex="-1"></main></div><nav class="bottom" aria-label="Navegação">${links(true)}</nav>`;
+    const link = ([k, l, i]) => `<a href="#${k}" class="${S.route === k ? 'on' : ''}">${ico(i)}<span>${l}</span></a>`;
+    const short = { pessoas: 'Pessoas', ai: 'IA', calendario: 'Agenda' };
+    const prim = nav.filter((n) => PRIMARY.includes(n[0])).map(([k, l, i]) => link([k, short[k] || l, i])).join('');
+    const initials = (S.profile.full_name || '?').split(' ').map((s) => s[0]).slice(0, 2).join('').toUpperCase();
+    app.innerHTML = `<div class="shell"><aside class="side"><span class="logo">GENTLEMAN</span><span class="rule"></span><nav class="nav">${nav.map(link).join('')}</nav>
+      <a class="chipuser" href="#perfil"><span class="av">${esc(initials)}</span><span><b>${esc((S.profile.full_name || '').split(' ')[0])}</b><small>${esc(plan().name)}</small></span></a></aside>
+      <main class="main" id="view" tabindex="-1"></main></div>
+      <nav class="bottom" aria-label="Navegação">${prim}<a href="#" id="more" class="${PRIMARY.includes(S.route) ? '' : 'on'}">${ico('more')}<span>Mais</span></a></nav>`;
+    $('#more').onclick = (e) => {
+      e.preventDefault();
+      const m = modal(`<div class="sheet-title">Mais opções</div><div class="sheet">${nav.filter((n) => !PRIMARY.includes(n[0])).map(([k, l, i]) => `<a href="#${k}" data-close>${ico(i)}<span>${l}</span></a>`).join('')}</div>`);
+      m.classList.add('bottomsheet');
+    };
   }
   const VIEWS = {};
   async function render() {
     if (!S.user) return;
     const r = (location.hash || '#inicio').slice(1).split('?')[0];
     S.route = VIEWS[r] && (r !== 'admin' || S.profile.is_admin) ? r : 'inicio';
+    document.querySelectorAll('.modal').forEach((m) => m.remove());
     shell();
     const v = $('#view');
     try { await VIEWS[S.route](v); } catch (e) { v.innerHTML = `<div class="msg err">Não foi possível carregar esta área. ${esc(errMsg(e))}</div>`; }
@@ -179,25 +194,37 @@
   const head = (t, sub, extra = '') => `<div class="top"><div><h1>${t}</h1>${sub ? `<p class="muted">${sub}</p>` : ''}</div>${extra}</div>`;
 
   // ---------- início ----------
+  async function hourQuote() {
+    if (!S.quotes) { const { data } = await sb.from('quotes').select('text').order('id'); S.quotes = (data || []).map((q) => q.text); }
+    if (!S.quotes.length) return '';
+    return S.quotes[Math.floor(Date.now() / 3600000) % S.quotes.length];
+  }
   VIEWS.inicio = async (v) => {
     const occ = occurrences(60), alerts = occ.filter((o) => o.alert);
     const name = (S.profile.full_name || '').split(' ')[0];
-    v.innerHTML = head(`Olá, ${esc(name)}`, 'Esteja presente. Demonstre. Surpreenda.') +
-      (alerts.length ? `<div class="card gold" style="margin-bottom:1rem"><h3>Lembretes de hoje</h3>${alerts.map((o) => `<div class="item"><div><b>${esc(o.title)}</b><div class="small muted">${dueTxt(o.diff)} · ${fmt(o.date)}</div></div><a class="btn sm" href="#planejador?p=${o.who ? o.who.id : ''}">Planejar</a></div>`).join('')}</div>` : '') +
-      `<div class="grid">
+    const quote = await hourQuote();
+    const hr = new Date().getHours(); const greet = hr < 12 ? 'Bom dia' : hr < 18 ? 'Boa tarde' : 'Boa noite';
+    const next = occ[0];
+    const { data: openTasks } = await sb.from('tasks').select('id,title,due_date').eq('done', false).order('due_date', { ascending: true, nullsFirst: false }).limit(3);
+    v.innerHTML = `<div class="hello"><p class="eyebrow">${greet}</p><h1>${esc(name)}</h1></div>` +
+      (quote ? `<figure class="quote"><blockquote>${esc(quote)}</blockquote><figcaption>Frase da hora</figcaption></figure>` : '') +
+      (next ? `<section class="hero"><div class="count"><span class="num">${next.diff}</span><span class="unit">${next.diff === 1 ? 'dia' : 'dias'}</span></div>
+        <div class="heroTxt"><p class="eyebrow">Próximo momento importante</p><h2>${esc(next.title)}</h2><p class="muted">${fmt(next.date)}</p>
+        <div class="row"><a class="btn" href="#planejador${next.who ? '?p=' + next.who.id : ''}">Planejar surpresa</a><a class="btn ghost" href="#mensagens">Escrever mensagem</a></div></div></section>` :
+        `<section class="hero"><div class="heroTxt"><p class="eyebrow">Comece por aqui</p><h2>Cadastre quem importa para você</h2><p class="muted">Com as datas e os gostos de cada pessoa, o Gentleman avisa e sugere algo exclusivo.</p><div class="row"><a class="btn" href="#pessoas">Cadastrar pessoa</a></div></div></section>`) +
+      (alerts.length ? `<div class="card gold" style="margin-top:1rem"><h3>Lembretes de hoje</h3>${alerts.map((o) => `<div class="item"><div><b>${esc(o.title)}</b><div class="small muted">${dueTxt(o.diff)} · ${fmt(o.date)}</div></div><a class="btn sm" href="#planejador${o.who ? '?p=' + o.who.id : ''}">Planejar</a></div>`).join('')}</div>` : '') +
+      `<div class="grid kpis">
         <div class="card"><div class="stat">${S.people.length}</div><p class="muted">pessoas importantes</p></div>
-        <div class="card"><div class="stat">${occ.length}</div><p class="muted">acontecimentos nos próximos 60 dias</p></div>
-        <div class="card"><div class="stat">${S.aiUsed}/${plan().monthly_ai_limit}</div><p class="muted">interações de IA neste mês (${esc(plan().name)})</p></div>
-      </div>
-      <div class="card" style="margin-top:1rem"><h3>Próximos acontecimentos</h3>
-      ${occ.length ? occ.slice(0, 6).map((o) => `<div class="item"><div><b>${esc(o.title)}</b><div class="small muted">${fmt(o.date)}</div></div><span class="tag ${o.diff <= 7 ? 'gold' : ''}">${dueTxt(o.diff)}</span></div>`).join('') :
-        `<div class="empty"><b>Nada nos próximos 60 dias</b>Cadastre uma pessoa com a data de aniversário e o Gentleman avisa você.<p><a class="btn sm" href="#pessoas">Cadastrar pessoa</a></p></div>`}</div>
+        <div class="card"><div class="stat">${occ.length}</div><p class="muted">momentos nos próximos 60 dias</p></div>
+        <div class="card"><div class="stat">${S.aiUsed}<small>/${plan().monthly_ai_limit}</small></div><p class="muted">usos de IA no mês · ${esc(plan().name)}</p></div></div>
       <div class="grid" style="margin-top:1rem">
-        <a class="card" href="#ai" style="text-decoration:none;color:inherit"><h3>${ico('ai').replace('<svg', '<svg width="18" height="18"')} Gentleman AI</h3><p class="muted">Converse sobre uma situação e receba um caminho prático.</p></a>
-        <a class="card" href="#planejador" style="text-decoration:none;color:inherit"><h3>Planejar uma surpresa</h3><p class="muted">Ocasião, orçamento e gostos viram um plano completo.</p></a>
-        <a class="card" href="#mensagens" style="text-decoration:none;color:inherit"><h3>Escrever uma mensagem</h3><p class="muted">Três versões naturais, prontas para enviar.</p></a>
-      </div>
-      <div class="card" style="margin-top:1rem"><h3>Avisos no navegador</h3><p class="small muted">Os lembretes aparecem aqui quando você abre o Gentleman. Não há envio automático por e-mail ou celular nesta versão.</p>
+        <div class="card"><h3>Próximos acontecimentos</h3>${occ.length ? occ.slice(0, 5).map((o) => `<div class="item"><div><b>${esc(o.title)}</b><div class="small muted">${fmt(o.date)}</div></div><span class="tag ${o.diff <= 7 ? 'gold' : ''}">${dueTxt(o.diff)}</span></div>`).join('') : '<p class="muted small">Nada nos próximos 60 dias.</p>'}</div>
+        <div class="card"><h3>Tarefas em aberto</h3>${openTasks && openTasks.length ? openTasks.map((t) => `<div class="item"><div><b>${esc(t.title)}</b>${t.due_date ? `<div class="small muted">${fmt(pd(t.due_date))}</div>` : ''}</div></div>`).join('') + '<p style="margin-top:.6rem"><a class="btn sm ghost" href="#tarefas">Ver todas</a></p>' : '<p class="muted small">Nenhuma tarefa. Crie uma por texto ou por voz.</p><p><a class="btn sm ghost" href="#tarefas">Criar tarefa</a></p>'}</div></div>
+      <div class="grid" style="margin-top:1rem">
+        <a class="card tile" href="#ai"><span class="ti">${ico('ai')}</span><h3>Gentleman AI</h3><p class="muted">Converse sobre uma situação e receba um caminho prático.</p></a>
+        <a class="card tile" href="#planejador"><span class="ti">${ico('plan')}</span><h3>Planejar uma surpresa</h3><p class="muted">Ocasião, orçamento e gostos viram um plano exclusivo.</p></a>
+        <a class="card tile" href="#mensagens"><span class="ti">${ico('msg')}</span><h3>Escrever uma mensagem</h3><p class="muted">Três versões naturais, prontas para enviar.</p></a></div>
+      <div class="card" style="margin-top:1rem"><h3>Avisos no navegador</h3><p class="small muted">Os lembretes aparecem aqui quando você abre o Gentleman. Envio automático por e-mail ou push ainda não está ativado nesta versão.</p>
       <button class="btn ghost sm" id="nt">Ativar avisos neste navegador</button></div>`;
     $('#nt').onclick = async () => {
       if (!('Notification' in window)) return toast('Este navegador não oferece notificações.');
@@ -208,7 +235,14 @@
   };
 
   // ---------- pessoas ----------
-  const PF = [['nickname', 'Apelido'], ['likes', 'Gostos pessoais'], ['hobbies', 'Hobbies'], ['favorite_flowers', 'Flores favoritas'], ['favorite_foods', 'Chocolates e comidas preferidas'], ['gift_preferences', 'Preferências de presentes'], ['favorite_places', 'Lugares favoritos'], ['important_info', 'Informações importantes'], ['notes', 'Observações pessoais']];
+  const PG = [
+    ['Identidade', [['nickname', 'Apelido']]],
+    ['Gostos e estilo', [['likes', 'Gostos pessoais'], ['hobbies', 'Hobbies'], ['music_styles', 'Estilos musicais e artistas'], ['movies_series', 'Filmes, séries e livros'], ['sports_teams', 'Esportes e times'], ['clothing_style', 'Estilo de roupa'], ['favorite_brands', 'Marcas favoritas']]],
+    ['Mesa e sabores', [['favorite_foods', 'Chocolates e comidas preferidas'], ['favorite_drinks', 'Bebidas favoritas'], ['favorite_restaurants', 'Restaurantes favoritos'], ['favorite_flowers', 'Flores favoritas'], ['favorite_perfume', 'Perfumes que usa ou ama']]],
+    ['Presentes e lugares', [['gift_preferences', 'Preferências de presentes'], ['dream_gift', 'Presente dos sonhos'], ['favorite_places', 'Lugares favoritos'], ['sizes', 'Tamanhos (roupa, calçado, anel)']]],
+    ['Cuidados', [['dislikes', 'O que NÃO gosta ou deve evitar'], ['important_info', 'Informações importantes'], ['notes', 'Observações pessoais']]]
+  ];
+  const PF = PG.flatMap((g) => g[1]);
   VIEWS.pessoas = async (v) => {
     v.innerHTML = head('Pessoas importantes', 'Quanto mais o Gentleman souber, mais pessoal fica cada sugestão.', '<button class="btn" id="np">Adicionar pessoa</button>') +
       (S.people.length ? `<div class="grid">${S.people.map((p) => `<div class="card"><h3>${esc(p.name)}</h3><div class="chips"><span class="tag gold">${esc(p.relationship)}</span>${p.birth_date ? `<span class="tag">${fmt(pd(p.birth_date))}</span>` : ''}</div>
@@ -231,7 +265,7 @@
       <div><label for="f_rel">Relação</label><select id="f_rel">${REL.map((r) => `<option ${r === p.relationship ? 'selected' : ''}>${r}</option>`).join('')}</select></div>
       <div><label for="f_bd">Data de nascimento</label><input id="f_bd" type="date" value="${esc(p.birth_date)}"></div>
       <div><label for="f_rd">Aniversário do relacionamento</label><input id="f_rd" type="date" value="${esc(p.relationship_date)}"></div></div>
-      ${PF.map(([k, l]) => `<label for="f_${k}">${l}</label>${['nickname'].includes(k) ? `<input id="f_${k}" value="${esc(p[k])}">` : `<textarea id="f_${k}" rows="2">${esc(p[k])}</textarea>`}`).join('')}
+      ${PG.map(([g, fs]) => `<h3 class="fgroup">${g}</h3>` + fs.map(([k, l]) => `<label for="f_${k}">${l}</label>${k === 'nickname' ? `<input id="f_${k}" value="${esc(p[k])}">` : `<textarea id="f_${k}" rows="2">${esc(p[k])}</textarea>`}`).join('')).join('')}
       <div id="pfm"></div><div class="row" style="margin-top:1rem"><button class="btn">Salvar</button><button type="button" class="btn ghost" data-close>Cancelar</button></div></form>`);
     $('#pf', m).onsubmit = async (e) => {
       e.preventDefault(); const g = (k) => $('#f_' + k, m).value.trim() || null;
@@ -402,15 +436,83 @@
     v.querySelectorAll('[data-d]').forEach((b) => b.onclick = () => confirmBox('Excluir esta mensagem?', async () => { await sb.from('saved_messages').delete().eq('id', b.dataset.d); render(); }));
   };
 
+  // ---------- tarefas ----------
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  VIEWS.tarefas = async (v) => {
+    const { data: ts } = await sb.from('tasks').select('*').order('done').order('due_date', { ascending: true, nullsFirst: false }).order('created_at', { ascending: false });
+    const open = (ts || []).filter((t) => !t.done), done = (ts || []).filter((t) => t.done);
+    const row = (t) => `<div class="item ${t.done ? 'isdone' : ''}"><label class="chk"><input type="checkbox" data-t="${t.id}" ${t.done ? 'checked' : ''}><span></span></label>
+      <div style="flex:1;min-width:0"><b>${esc(t.title)}</b><div class="small muted">${t.due_date ? fmt(pd(t.due_date)) : 'Sem data'}${t.person_id && person(t.person_id) ? ' · ' + esc(person(t.person_id).name) : ''}${t.source === 'voz' ? ' · por voz' : ''}</div></div>
+      <button class="btn sm danger" data-d="${t.id}" aria-label="Excluir tarefa">Excluir</button></div>`;
+    v.innerHTML = head('Tarefas', 'Anote o que precisa fazer por quem importa. Digite ou fale.') +
+      `<div class="card gold"><label for="tt" style="margin-top:0">Nova tarefa</label>
+      <textarea id="tt" rows="2" maxlength="300" placeholder="Ex.: comprar flores para a Maria na sexta"></textarea>
+      <div class="row" style="margin-top:.7rem">
+        ${SR ? '<button class="btn ghost" id="mic" type="button"><span class="dot"></span> Falar</button>' : ''}
+        <button class="btn" id="ta">Adicionar</button><button class="btn ghost" id="tai" title="Usa 1 interação de IA">Adicionar com IA</button></div>
+      <p class="small muted">${SR ? 'O botão Falar usa o reconhecimento de voz do seu navegador (o áudio é processado pelo navegador, não pelo Gentleman). ' : 'Seu navegador não oferece ditado por voz. Use o teclado ou o microfone do teclado do celular. '}"Adicionar com IA" entende data e pessoa citadas no texto e usa 1 interação de IA.</p><div id="tm"></div></div>
+      <div class="card" style="margin-top:1rem"><h3>Em aberto</h3>${open.length ? open.map(row).join('') : '<div class="empty"><b>Nenhuma tarefa em aberto</b>Escreva ou fale a primeira acima.</div>'}</div>
+      ${done.length ? `<div class="card" style="margin-top:1rem"><h3>Concluídas</h3>${done.map(row).join('')}</div>` : ''}`;
+    const add = async (useAI) => {
+      const text = $('#tt').value.trim(); const tm = $('#tm'); tm.innerHTML = '';
+      if (!text) return (tm.innerHTML = '<div class="msg err">Escreva ou fale a tarefa.</div>');
+      let rowv = { title: text, source: S.lastVoice === text ? 'voz' : 'texto' };
+      const btn = useAI ? $('#tai') : $('#ta'); btn.disabled = true;
+      if (useAI) {
+        btn.innerHTML = '<span class="spin"></span>';
+        try {
+          const n = new Date(); const iso = `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
+          const out = await askAI('task', [{ role: 'user', content: `Hoje é ${iso} (${n.toLocaleDateString('pt-BR', { weekday: 'long' })}). Texto: ${text}` }]);
+          const j = JSON.parse((out.match(/\{[\s\S]*\}/) || ['{}'])[0]);
+          if (j.title) rowv.title = String(j.title).slice(0, 300);
+          if (/^\d{4}-\d{2}-\d{2}$/.test(j.due_date || '')) rowv.due_date = j.due_date;
+          if (j.person) { const p = S.people.find((x) => (x.name + ' ' + (x.nickname || '')).toLowerCase().includes(String(j.person).toLowerCase())); if (p) rowv.person_id = p.id; }
+        } catch (e) { tm.innerHTML = `<div class="msg err">${esc(e.message)} A tarefa será criada sem interpretação.</div>`; }
+      }
+      const { error } = await sb.from('tasks').insert(rowv);
+      if (error) { btn.disabled = false; return (tm.innerHTML = `<div class="msg err">${esc(errMsg(error))}</div>`); }
+      toast('Tarefa criada.'); S.lastVoice = null; render();
+    };
+    $('#ta').onclick = () => add(false); $('#tai').onclick = () => add(true);
+    if (SR) {
+      let rec = null;
+      $('#mic').onclick = () => {
+        const b = $('#mic');
+        if (rec) { rec.stop(); return; }
+        rec = new SR(); rec.lang = 'pt-BR'; rec.interimResults = true; rec.continuous = false;
+        b.classList.add('rec'); b.lastChild.textContent = ' Ouvindo… toque para parar';
+        rec.onresult = (e) => { const t = Array.from(e.results).map((r) => r[0].transcript).join(' '); $('#tt').value = t; S.lastVoice = t; };
+        rec.onerror = (e) => { $('#tm').innerHTML = `<div class="msg err">${e.error === 'not-allowed' ? 'Permita o uso do microfone no navegador para falar.' : 'Não consegui ouvir. Tente de novo ou digite.'}</div>`; };
+        rec.onend = () => { rec = null; b.classList.remove('rec'); b.lastChild.textContent = ' Falar'; };
+        try { rec.start(); } catch { rec = null; }
+      };
+    }
+    v.querySelectorAll('[data-t]').forEach((c) => c.onchange = async () => { await sb.from('tasks').update({ done: c.checked }).eq('id', c.dataset.t); render(); });
+    v.querySelectorAll('[data-d]').forEach((b) => b.onclick = () => confirmBox('Excluir esta tarefa?', async () => { await sb.from('tasks').delete().eq('id', b.dataset.d); render(); }));
+  };
+
   // ---------- clube ----------
   VIEWS.clube = async (v) => {
-    const [o, p] = await Promise.all([sb.from('offers').select('*').eq('active', true), sb.from('partners').select('*').eq('active', true)]);
-    const partners = p.data || [];
+    const [o, p, cu, cl] = await Promise.all([sb.from('offers').select('*').eq('active', true), sb.from('partners').select('*').eq('active', true), sb.from('coupons').select('*').eq('active', true), sb.from('coupon_claims').select('*').order('created_at', { ascending: false })]);
+    const partners = p.data || [], coupons = cu.data || [], claims = cl.data || [];
+    const today = new Date().toISOString().slice(0, 10);
+    const valid = (c) => !c.expires_at || c.expires_at >= today;
     v.innerHTML = head('Gentleman Club', 'Ofertas de parceiros para as suas ocasiões.') +
-      (o.data && o.data.length ? `<div class="grid">${o.data.map((x) => { const pr = partners.find((y) => y.id === x.partner_id) || {}; return `<div class="card"><span class="tag gold">${x.sponsored ? 'Conteúdo patrocinado' : 'Parceiro'}</span><h3 style="margin-top:.5rem">${esc(x.title)}</h3><p class="small muted">${esc(pr.name)} · ${esc(pr.category)}</p><p>${esc(x.description)}</p></div>`; }).join('')}</div>` :
+      (o.data && o.data.length ? `<div class="grid">${o.data.map((x) => {
+        const pr = partners.find((y) => y.id === x.partner_id); if (!pr) return '';
+        const cps = coupons.filter((c) => c.offer_id === x.id && valid(c));
+        return `<div class="card"><span class="tag gold">${x.sponsored ? 'Conteúdo patrocinado' : 'Parceiro'}</span><h3 style="margin-top:.6rem">${esc(x.title)}</h3><p class="small muted">${esc(pr.name)} · ${esc(pr.category)}</p><p>${esc(x.description)}</p>
+        ${cps.map((c) => { const mine = claims.find((k) => k.coupon_id === c.id); return `<div class="coupon">${mine ? `<div><span class="small muted">Seu cupom</span><div class="code">${esc(mine.claim_code)}</div></div><button class="btn sm ghost" data-cp="${esc(mine.claim_code)}">Copiar</button>` : `<div><b>${esc(c.discount_label || 'Cupom disponível')}</b>${c.expires_at ? `<div class="small muted">Válido até ${fmt(pd(c.expires_at))}</div>` : ''}</div><button class="btn sm" data-g="${c.id}">Gerar cupom</button>`}</div>`; }).join('')}</div>`;
+      }).join('')}</div>` :
         `<div class="empty"><b>Em breve</b>As parcerias com floriculturas, chocolaterias, restaurantes e outras lojas ainda estão sendo construídas. Nenhuma oferta está ativa agora.<br><span class="small">Todo conteúdo patrocinado será identificado e nenhum dado seu é compartilhado sem autorização.</span></div>`) +
       `<div class="card" style="margin-top:1rem"><h3>Planos</h3><div class="grid">${S.plans.map((x) => `<div class="card ${x.id === S.profile.plan_id ? 'gold' : ''}"><h3>${esc(x.name)}</h3><p class="small muted">${esc(x.description)}</p><ul class="small">${(x.features || []).map((f) => `<li>${esc(f)}</li>`).join('')}</ul>${x.id === S.profile.plan_id ? '<span class="tag ok">Seu plano</span>' : '<span class="tag">Assinatura ainda não disponível</span>'}</div>`).join('')}</div>
       <p class="small muted">Cobrança por assinatura ainda não foi ativada. Nenhum pagamento é feito nesta versão.</p></div>`;
+    v.querySelectorAll('[data-cp]').forEach((b) => b.onclick = () => copy(b.dataset.cp));
+    v.querySelectorAll('[data-g]').forEach((b) => b.onclick = async () => {
+      b.disabled = true; const { data, error } = await sb.rpc('claim_coupon', { p_coupon: b.dataset.g });
+      if (error) { b.disabled = false; return toast(errMsg(error)); }
+      toast('Cupom gerado: ' + data); render();
+    });
   };
 
   // ---------- perfil ----------
@@ -460,7 +562,7 @@
   // ---------- administração ----------
   VIEWS.admin = async (v) => {
     if (!S.profile.is_admin) return;
-    const [st, us, pa, of, cp, cu, ca, ug, pl] = await Promise.all([sb.rpc('admin_stats'), sb.from('profiles').select('id,full_name,email,plan_id,is_admin,created_at').order('created_at', { ascending: false }), sb.from('partners').select('*').order('created_at', { ascending: false }), sb.from('offers').select('*'), sb.from('coupons').select('*'), sb.from('categories').select('*').order('name'), sb.from('campaigns').select('*'), sb.from('ai_usage').select('*').order('created_at', { ascending: false }).limit(25), sb.from('subscription_plans').select('*').order('sort_order')]);
+    const [st, us, pa, of, cp, cu, ca, ug, pl, ob] = await Promise.all([sb.rpc('admin_stats'), sb.from('profiles').select('id,full_name,email,plan_id,is_admin,created_at').order('created_at', { ascending: false }), sb.from('partners').select('*').order('created_at', { ascending: false }), sb.from('offers').select('*'), sb.from('coupons').select('*'), sb.from('categories').select('*').order('name'), sb.from('campaigns').select('*'), sb.from('ai_usage').select('*').order('created_at', { ascending: false }).limit(25), sb.from('subscription_plans').select('*').order('sort_order'), sb.from('email_outbox').select('id,to_email,subject,status,created_at').order('created_at', { ascending: false }).limit(15)]);
     const s = st.data || {};
     const cell = (x) => `<td>${esc(x)}</td>`;
     v.innerHTML = head('Administração', 'Área restrita. Os dados dos usuários aparecem apenas como cadastro e uso, nunca o conteúdo pessoal.') +
@@ -468,18 +570,19 @@
       <div class="card" style="margin-top:1rem"><h3>Usuários</h3><div class="scroll"><table><tr><th>Nome</th><th>E-mail</th><th>Plano</th><th>Desde</th></tr>${(us.data || []).map((u) => `<tr>${cell(u.full_name)}${cell(u.email)}<td><select data-u="${u.id}" style="width:auto">${(pl.data || []).map((p) => `<option value="${p.id}" ${p.id === u.plan_id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></td>${cell(fmtShort(new Date(u.created_at)))}</tr>`).join('')}</table></div></div>
       <div class="card" style="margin-top:1rem"><h3>Planos e limites de IA</h3><div class="scroll"><table><tr><th>Plano</th><th>IA/mês</th><th>Máx. pessoas</th><th></th></tr>${(pl.data || []).map((p) => `<tr>${cell(p.name)}<td><input type="number" min="0" value="${p.monthly_ai_limit}" id="lim_${p.id}" style="width:90px"></td><td><input type="number" min="0" value="${p.max_people ?? ''}" id="mp_${p.id}" style="width:90px" placeholder="sem limite"></td><td><button class="btn sm ghost" data-pl="${p.id}">Salvar</button></td></tr>`).join('')}</table></div></div>
       <div class="card" style="margin-top:1rem"><h3>Parceiros</h3>
-        <form id="paf" class="grid2" novalidate><div><label for="pa_n">Nome</label><input id="pa_n"></div><div><label for="pa_c">Categoria</label><select id="pa_c">${(cu.data || []).map((c) => `<option>${esc(c.name)}</option>`).join('')}</select></div><div><label for="pa_s">Site</label><input id="pa_s" placeholder="https://"></div><div><label for="pa_d">Descrição</label><input id="pa_d"></div><div style="align-self:end"><button class="btn sm">Cadastrar parceiro</button></div></form>
+        <form id="paf" class="grid2" novalidate><div><label for="pa_n">Nome</label><input id="pa_n"></div><div><label for="pa_c">Categoria</label><select id="pa_c">${(cu.data || []).map((c) => `<option>${esc(c.name)}</option>`).join('')}</select></div><div><label for="pa_s">Site</label><input id="pa_s" placeholder="https://"></div><div><label for="pa_e">E-mail para receber os cupons gerados</label><input id="pa_e" type="email" placeholder="parceiro@empresa.com"></div><div><label for="pa_d">Descrição</label><input id="pa_d"></div><div style="align-self:end"><button class="btn sm">Cadastrar parceiro</button></div></form>
         <div id="pam"></div>${(pa.data || []).length ? (pa.data).map((p) => `<div class="item"><div><b>${esc(p.name)}</b><div class="small muted">${esc(p.category)} · ${p.active ? 'ativo' : 'inativo'}</div></div><div class="row"><button class="btn sm ghost" data-po="${p.id}">Nova oferta</button><button class="btn sm danger" data-pd="${p.id}">Excluir</button></div></div>`).join('') : '<p class="muted small">Nenhum parceiro cadastrado.</p>'}</div>
       <div class="card" style="margin-top:1rem"><h3>Ofertas, cupons e campanhas</h3><p class="small muted">Ofertas: ${(of.data || []).length} · Cupons: ${(cp.data || []).length} · Campanhas: ${(ca.data || []).length}. Cadastre ofertas a partir de um parceiro.</p>
         ${(of.data || []).map((o) => `<div class="item"><div><b>${esc(o.title)}</b><div class="small muted">${esc((pa.data.find((p) => p.id === o.partner_id) || {}).name)} · ${o.active ? 'ativa' : 'inativa'}</div></div><div class="row"><button class="btn sm ghost" data-oc="${o.id}">Novo cupom</button><button class="btn sm ghost" data-ot="${o.id}" data-a="${o.active}">${o.active ? 'Desativar' : 'Ativar'}</button><button class="btn sm danger" data-od="${o.id}">Excluir</button></div></div>`).join('')}
         ${(cp.data || []).map((c) => `<div class="item"><span>Cupom <b>${esc(c.code)}</b> ${esc(c.discount_label)}</span><button class="btn sm danger" data-cd="${c.id}">Excluir</button></div>`).join('')}
         <div class="row" style="margin-top:.8rem"><button class="btn sm ghost" id="nc">Nova campanha</button></div>${(ca.data || []).map((c) => `<div class="item"><span>${esc(c.name)} <span class="tag">${esc(c.status)}</span></span><button class="btn sm danger" data-kd="${c.id}">Excluir</button></div>`).join('')}</div>
       <div class="card" style="margin-top:1rem"><h3>Categorias</h3><div class="chips">${(cu.data || []).map((c) => `<span class="tag gold">${esc(c.name)} <a href="#admin" data-cat="${c.id}" style="color:var(--bad)">×</a></span>`).join('')}</div><div class="row" style="margin-top:.6rem"><input id="cat" placeholder="Nova categoria" style="max-width:240px"><button class="btn sm ghost" id="catb">Adicionar</button></div></div>
+      <div class="card" style="margin-top:1rem"><h3>Fila de e-mails para parceiros</h3><p class="small muted">Cada cupom gerado cria um aviso aqui. O envio real por e-mail só acontece depois que um provedor de e-mail for configurado. Até lá, os avisos ficam pendentes.</p>${(ob.data || []).length ? `<div class="scroll"><table><tr><th>Quando</th><th>Para</th><th>Assunto</th><th>Situação</th></tr>${ob.data.map((m) => `<tr>${cell(new Date(m.created_at).toLocaleString('pt-BR'))}${cell(m.to_email)}${cell(m.subject)}${cell(m.status)}</tr>`).join('')}</table></div>` : '<p class="muted small">Nenhum aviso gerado ainda.</p>'}</div>
       <div class="card" style="margin-top:1rem"><h3>Uso recente da IA e registros técnicos</h3><div class="scroll"><table><tr><th>Quando</th><th>Recurso</th><th>Provedor</th><th>Resultado</th></tr>${(ug.data || []).map((u) => `<tr>${cell(new Date(u.created_at).toLocaleString('pt-BR'))}${cell(u.feature)}${cell(u.provider)}${cell(u.ok ? 'ok' : 'erro: ' + (u.error || ''))}</tr>`).join('')}</table></div></div>`;
     const done = async (q, msg) => { const { error } = await q; if (error) return toast(errMsg(error)); toast(msg); render(); };
     v.querySelectorAll('[data-u]').forEach((x) => x.onchange = () => done(sb.from('profiles').update({ plan_id: x.value }).eq('id', x.dataset.u), 'Plano do usuário atualizado.'));
     v.querySelectorAll('[data-pl]').forEach((x) => x.onclick = () => { const id = x.dataset.pl, mp = $('#mp_' + id).value; done(sb.from('subscription_plans').update({ monthly_ai_limit: Number($('#lim_' + id).value), max_people: mp === '' ? null : Number(mp) }).eq('id', id), 'Plano atualizado.'); });
-    $('#paf').onsubmit = (e) => { e.preventDefault(); const n = $('#pa_n').value.trim(); if (!n) return ($('#pam').innerHTML = '<div class="msg err">Informe o nome do parceiro.</div>'); done(sb.from('partners').insert({ name: n, category: $('#pa_c').value, website: $('#pa_s').value.trim() || null, description: $('#pa_d').value.trim() || null }), 'Parceiro cadastrado.'); };
+    $('#paf').onsubmit = (e) => { e.preventDefault(); const n = $('#pa_n').value.trim(); if (!n) return ($('#pam').innerHTML = '<div class="msg err">Informe o nome do parceiro.</div>'); done(sb.from('partners').insert({ name: n, category: $('#pa_c').value, website: $('#pa_s').value.trim() || null, contact_email: $('#pa_e').value.trim() || null, description: $('#pa_d').value.trim() || null }), 'Parceiro cadastrado.'); };
     v.querySelectorAll('[data-pd]').forEach((x) => x.onclick = () => confirmBox('Excluir parceiro e suas ofertas?', () => done(sb.from('partners').delete().eq('id', x.dataset.pd), 'Parceiro excluído.')));
     v.querySelectorAll('[data-po]').forEach((x) => x.onclick = () => adminForm('Nova oferta', [['t', 'Título'], ['d', 'Descrição'], ['k', 'Tipo de ocasião (ex.: aniversário)']], (f) => done(sb.from('offers').insert({ partner_id: x.dataset.po, title: f.t, description: f.d || null, occasion_kind: f.k || null, sponsored: true }), 'Oferta criada.')));
     v.querySelectorAll('[data-oc]').forEach((x) => x.onclick = () => adminForm('Novo cupom', [['c', 'Código'], ['l', 'Descrição do desconto'], ['e', 'Validade (AAAA-MM-DD)']], (f) => done(sb.from('coupons').insert({ offer_id: x.dataset.oc, code: f.c, discount_label: f.l || null, expires_at: f.e || null }), 'Cupom criado.')));
