@@ -62,7 +62,7 @@
   // ---------- autenticação ----------
   function authView(mode = 'login', note = '') {
     const t = { login: 'Entrar', signup: 'Criar conta', forgot: 'Recuperar senha', recovery: 'Nova senha' }[mode];
-    app.innerHTML = `<div class="auth"><div class="card">
+    app.innerHTML = `<div class="auth"><div class="authart a1">${ART.watch}</div><div class="authart a2">${ART.glass}</div><div class="card">
       <div class="brand"><span class="logo">GENTLEMAN</span><p>Esteja presente. Demonstre. Surpreenda.</p></div>
       <h2>${t}</h2>
       <form id="af" novalidate>
@@ -160,6 +160,59 @@
   const dueTxt = (d) => (d === 0 ? 'Hoje' : d === 1 ? 'Amanhã' : `Em ${d} dias`);
 
   // ---------- shell ----------
+  // ---------- ilustrações originais (traço dourado) ----------
+  const ART = {
+    watch: '<svg viewBox="0 0 240 240" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><rect x="86" y="6" width="68" height="40" rx="10"/><rect x="86" y="194" width="68" height="40" rx="10"/><circle cx="120" cy="120" r="78"/><circle cx="120" cy="120" r="68"/><circle cx="120" cy="120" r="3" fill="currentColor"/>' +
+      Array.from({ length: 12 }, (_, i) => { const a = i * Math.PI / 6, r1 = i % 3 ? 58 : 54, r2 = 63; return `<path d="M${120 + r1 * Math.sin(a)} ${120 - r1 * Math.cos(a)}L${120 + r2 * Math.sin(a)} ${120 - r2 * Math.cos(a)}"/>`; }).join('') +
+      '<path d="M120 120L120 78"/><path d="M120 120L150 138"/><path d="M120 120L96 150" stroke-width="0.8"/><path d="M198 120h8M34 120h8"/></svg>',
+    glass: '<svg viewBox="0 0 240 240" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M52 70h136l-14 130a10 10 0 0 1-10 9H76a10 10 0 0 1-10-9z"/><path d="M58 120h124"/><rect x="82" y="132" width="34" height="34" rx="5" transform="rotate(-8 99 149)"/><rect x="118" y="146" width="30" height="30" rx="5" transform="rotate(10 133 161)"/><path d="M52 70c0-14 10-24 24-24h88c14 0 24 10 24 24"/></svg>'
+  };
+
+  // ---------- notificações push ----------
+  const PUSH_OK = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  const b64 = (s) => { const p = '='.repeat((4 - (s.length % 4)) % 4); const r = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from([...r].map((c) => c.charCodeAt(0))); };
+  async function pushSub() { if (!PUSH_OK) return null; try { const reg = await navigator.serviceWorker.getRegistration(); return reg ? await reg.pushManager.getSubscription() : null; } catch { return null; } }
+  async function pushCard() {
+    if (!PUSH_OK) return `<div class="card"><h3>Notificações push</h3><p class="small muted">${isIOS && !standalone ? 'No iPhone, toque em Compartilhar e escolha "Adicionar à Tela de Início". Depois abra o Gentleman pelo ícone e ative as notificações aqui.' : 'Este navegador não oferece notificações push. Use o Chrome, o Edge ou o Firefox atualizados.'}</p></div>`;
+    if (isIOS && !standalone) return `<div class="card"><h3>Notificações push</h3><p class="small muted">No iPhone, as notificações só funcionam com o app instalado: toque em <b>Compartilhar</b>, escolha <b>Adicionar à Tela de Início</b>, abra o Gentleman pelo ícone e volte a esta tela.</p></div>`;
+    const sub = await pushSub(); const perm = Notification.permission;
+    return `<div class="card ${sub ? 'gold' : ''}"><h3>Notificações push</h3>
+      <p class="small muted">Receba os lembretes de aniversários, datas e tarefas no celular ou no computador, todos os dias por volta das 8h (horário de Brasília), mesmo com o app fechado.</p>
+      ${perm === 'denied' ? '<div class="msg err">As notificações estão bloqueadas neste navegador. Libere nas configurações do site e volte aqui.</div>' : ''}
+      <div class="row" style="margin-top:.7rem">${sub ? '<button class="btn ghost sm" id="pt">Enviar notificação de teste</button><button class="btn danger sm" id="pd">Desativar neste aparelho</button><span class="tag ok">Ativas neste aparelho</span>' : '<button class="btn sm" id="pe">Ativar notificações</button>'}</div><div id="pm"></div></div>`;
+  }
+  function bindPush(root) {
+    const m = (h) => { const el = $('#pm', root); if (el) el.innerHTML = h; };
+    const e = $('#pe', root), t = $('#pt', root), d = $('#pd', root);
+    if (e) e.onclick = async () => {
+      e.disabled = true;
+      try {
+        const perm = await Notification.requestPermission();
+        if (perm !== 'granted') { e.disabled = false; return m('<div class="msg err">Permissão não concedida. Sem ela não é possível enviar notificações.</div>'); }
+        await navigator.serviceWorker.register('sw.js');
+        const reg = await navigator.serviceWorker.ready;
+        const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(C.VAPID_PUBLIC) });
+        const j = sub.toJSON();
+        const { error } = await sb.from('push_subscriptions').upsert({ endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, user_agent: navigator.userAgent.slice(0, 200) }, { onConflict: 'endpoint' });
+        if (error) throw error;
+        toast('Notificações ativadas.'); render();
+      } catch (er) { e.disabled = false; m(`<div class="msg err">Não foi possível ativar: ${esc(errMsg(er))}</div>`); }
+    };
+    if (t) t.onclick = async () => {
+      t.disabled = true;
+      const { data, error } = await sb.functions.invoke('send-push', { body: { test: true } });
+      t.disabled = false;
+      if (error || (data && data.error)) { let msg = (data && data.error) || 'Não foi possível enviar o teste.'; try { const j = await error.context.json(); if (j.error) msg = j.error; } catch { /* mantém */ } return m(`<div class="msg err">${esc(msg)}</div>`); }
+      m(`<div class="msg ok">Teste enviado para ${data.sent} de ${data.devices} aparelho(s). Se nada aparecer em alguns segundos, verifique as permissões do navegador.</div>`);
+    };
+    if (d) d.onclick = async () => {
+      const sub = await pushSub(); if (sub) { const ep = sub.endpoint; await sub.unsubscribe().catch(() => {}); await sb.from('push_subscriptions').delete().eq('endpoint', ep); }
+      toast('Notificações desativadas neste aparelho.'); render();
+    };
+  }
+
   ICONS.task = '<path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/>';
   ICONS.more = '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>';
   const NAV = [['inicio', 'Início', 'home'], ['ai', 'Gentleman AI', 'ai'], ['pessoas', 'Pessoas importantes', 'people'], ['calendario', 'Calendário', 'cal'], ['tarefas', 'Tarefas', 'task'], ['planejador', 'Planejador', 'plan'], ['mensagens', 'Mensagens', 'msg'], ['clube', 'Gentleman Club', 'club'], ['perfil', 'Meu perfil', 'user'], ['config', 'Configurações', 'cfg']];
@@ -208,10 +261,10 @@
     const { data: openTasks } = await sb.from('tasks').select('id,title,due_date').eq('done', false).order('due_date', { ascending: true, nullsFirst: false }).limit(3);
     v.innerHTML = `<div class="hello"><p class="eyebrow">${greet}</p><h1>${esc(name)}</h1></div>` +
       (quote ? `<figure class="quote"><blockquote>${esc(quote)}</blockquote><figcaption>Frase da hora</figcaption></figure>` : '') +
-      (next ? `<section class="hero"><div class="count"><span class="num">${next.diff}</span><span class="unit">${next.diff === 1 ? 'dia' : 'dias'}</span></div>
+      (next ? `<section class="hero"><div class="art">${ART.watch}</div><div class="count"><span class="num">${next.diff}</span><span class="unit">${next.diff === 1 ? 'dia' : 'dias'}</span></div>
         <div class="heroTxt"><p class="eyebrow">Próximo momento importante</p><h2>${esc(next.title)}</h2><p class="muted">${fmt(next.date)}</p>
         <div class="row"><a class="btn" href="#planejador${next.who ? '?p=' + next.who.id : ''}">Planejar surpresa</a><a class="btn ghost" href="#mensagens">Escrever mensagem</a></div></div></section>` :
-        `<section class="hero"><div class="heroTxt"><p class="eyebrow">Comece por aqui</p><h2>Cadastre quem importa para você</h2><p class="muted">Com as datas e os gostos de cada pessoa, o Gentleman avisa e sugere algo exclusivo.</p><div class="row"><a class="btn" href="#pessoas">Cadastrar pessoa</a></div></div></section>`) +
+        `<section class="hero"><div class="art">${ART.watch}</div><div class="heroTxt"><p class="eyebrow">Comece por aqui</p><h2>Cadastre quem importa para você</h2><p class="muted">Com as datas e os gostos de cada pessoa, o Gentleman avisa e sugere algo exclusivo.</p><div class="row"><a class="btn" href="#pessoas">Cadastrar pessoa</a></div></div></section>`) +
       (alerts.length ? `<div class="card gold" style="margin-top:1rem"><h3>Lembretes de hoje</h3>${alerts.map((o) => `<div class="item"><div><b>${esc(o.title)}</b><div class="small muted">${dueTxt(o.diff)} · ${fmt(o.date)}</div></div><a class="btn sm" href="#planejador${o.who ? '?p=' + o.who.id : ''}">Planejar</a></div>`).join('')}</div>` : '') +
       `<div class="grid kpis">
         <div class="card"><div class="stat">${S.people.length}</div><p class="muted">pessoas importantes</p></div>
@@ -224,14 +277,8 @@
         <a class="card tile" href="#ai"><span class="ti">${ico('ai')}</span><h3>Gentleman AI</h3><p class="muted">Converse sobre uma situação e receba um caminho prático.</p></a>
         <a class="card tile" href="#planejador"><span class="ti">${ico('plan')}</span><h3>Planejar uma surpresa</h3><p class="muted">Ocasião, orçamento e gostos viram um plano exclusivo.</p></a>
         <a class="card tile" href="#mensagens"><span class="ti">${ico('msg')}</span><h3>Escrever uma mensagem</h3><p class="muted">Três versões naturais, prontas para enviar.</p></a></div>
-      <div class="card" style="margin-top:1rem"><h3>Avisos no navegador</h3><p class="small muted">Os lembretes aparecem aqui quando você abre o Gentleman. Envio automático por e-mail ou push ainda não está ativado nesta versão.</p>
-      <button class="btn ghost sm" id="nt">Ativar avisos neste navegador</button></div>`;
-    $('#nt').onclick = async () => {
-      if (!('Notification' in window)) return toast('Este navegador não oferece notificações.');
-      const r = await Notification.requestPermission();
-      toast(r === 'granted' ? 'Avisos ativados enquanto o app estiver aberto.' : 'Permissão não concedida.');
-      if (r === 'granted' && alerts.length) new Notification('Gentleman', { body: `${alerts.length} lembrete(s) para hoje` });
-    };
+      <div id="pushbox" style="margin-top:1rem"></div>`;
+    $('#pushbox').innerHTML = await pushCard(); bindPush($('#pushbox'));
   };
 
   // ---------- pessoas ----------
@@ -498,10 +545,11 @@
     const today = new Date().toISOString().slice(0, 10);
     const valid = (c) => !c.expires_at || c.expires_at >= today;
     v.innerHTML = head('Gentleman Club', 'Ofertas de parceiros para as suas ocasiões.') +
+      (partners.some((x) => x.is_demo) ? '<div class="msg ok" style="margin:0 0 1rem">Fase de testes: os parceiros, ofertas e cupons desta tela são fictícios, criados para você experimentar o Gentleman Club. Nenhum desconto é real.</div>' : '') +
       (o.data && o.data.length ? `<div class="grid">${o.data.map((x) => {
         const pr = partners.find((y) => y.id === x.partner_id); if (!pr) return '';
         const cps = coupons.filter((c) => c.offer_id === x.id && valid(c));
-        return `<div class="card"><span class="tag gold">${x.sponsored ? 'Conteúdo patrocinado' : 'Parceiro'}</span><h3 style="margin-top:.6rem">${esc(x.title)}</h3><p class="small muted">${esc(pr.name)} · ${esc(pr.category)}</p><p>${esc(x.description)}</p>
+        return `<div class="card"><div class="chips"><span class="tag gold">${x.sponsored ? 'Conteúdo patrocinado' : 'Parceiro'}</span>${pr.is_demo ? '<span class="tag">Fictício · fase de testes</span>' : ''}</div><h3 style="margin-top:.6rem">${esc(x.title)}</h3><p class="small muted">${esc(pr.name)} · ${esc(pr.category)}</p><p>${esc(x.description)}</p>
         ${cps.map((c) => { const mine = claims.find((k) => k.coupon_id === c.id); return `<div class="coupon">${mine ? `<div><span class="small muted">Seu cupom</span><div class="code">${esc(mine.claim_code)}</div></div><button class="btn sm ghost" data-cp="${esc(mine.claim_code)}">Copiar</button>` : `<div><b>${esc(c.discount_label || 'Cupom disponível')}</b>${c.expires_at ? `<div class="small muted">Válido até ${fmt(pd(c.expires_at))}</div>` : ''}</div><button class="btn sm" data-g="${c.id}">Gerar cupom</button>`}</div>`; }).join('')}</div>`;
       }).join('')}</div>` :
         `<div class="empty"><b>Em breve</b>As parcerias com floriculturas, chocolaterias, restaurantes e outras lojas ainda estão sendo construídas. Nenhuma oferta está ativa agora.<br><span class="small">Todo conteúdo patrocinado será identificado e nenhum dado seu é compartilhado sem autorização.</span></div>`) +
@@ -535,6 +583,7 @@
       <label style="margin-top:1.2rem;text-transform:none;letter-spacing:0;font-size:.95rem;color:var(--fg)"><input type="checkbox" id="sh" style="width:auto" ${P.share_people_with_ai ? 'checked' : ''}> Permitir que a IA use gostos e preferências da pessoa selecionada para personalizar as respostas</label>
       <label for="rd">Lembretes padrão para aniversários (dias antes, separados por vírgula)</label><input id="rd" value="${esc((P.default_reminder_days || []).join(', '))}">
       <div id="cm"></div><p><button class="btn" id="cs">Salvar configurações</button></p></div>
+      <div id="pushbox" style="margin-top:1rem"></div>
       <div class="card" style="margin-top:1rem"><h3>Privacidade</h3><p class="small muted">Veja como seus dados são usados e enviados à IA.</p><button class="btn ghost sm" id="pv">Ler privacidade</button></div>
       <div class="card" style="margin-top:1rem"><h3>Conta</h3><div class="row"><button class="btn ghost" id="lo">Encerrar sessão</button><button class="btn danger" id="del">Excluir minha conta</button></div></div>`;
     const st = { pers: [...pers], tone: P.ai_tone, len: P.ai_length };
@@ -551,6 +600,7 @@
       const { error } = await sb.from('profiles').update(row).eq('id', S.user.id); if (error) return ($('#cm').innerHTML = `<div class="msg err">${esc(errMsg(error))}</div>`);
       Object.assign(S.profile, row); $('#cm').innerHTML = ''; toast('Configurações salvas.');
     };
+    $('#pushbox').innerHTML = await pushCard(); bindPush($('#pushbox'));
     $('#pv').onclick = privacyModal;
     $('#lo').onclick = async () => { await sb.auth.signOut(); };
     $('#del').onclick = () => confirmBox('Excluir sua conta apaga todos os seus dados de forma permanente. Deseja continuar?', async () => {
