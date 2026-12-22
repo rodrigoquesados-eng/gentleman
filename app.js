@@ -111,6 +111,7 @@
       <p>O Gentleman guarda as informações que você cadastra (pessoas, datas, planos e mensagens) em um banco protegido. Cada conta só acessa os próprios dados.</p>
       <p>Quando você usa a IA, o texto que você escreve e, se você permitir nas Configurações, os dados <b>da pessoa selecionada</b> (nome, gostos, preferências) são enviados a um provedor externo de inteligência artificial para gerar a resposta. Datas de nascimento e observações pessoais não são enviadas.</p>
       <p>No plano gratuito do provedor de IA (Google Gemini), o conteúdo enviado pode ser usado pelo Google para melhorar os produtos dele. Evite escrever informações sensíveis nas conversas com a IA.</p>
+      <p>Em <b>Achados Gentleman</b>, o texto da sua busca e os gostos de consumo da pessoa escolhida (perfume, marcas, estilo) são enviados à IA para entender o pedido. Registramos suas buscas e os cliques em ofertas para auditoria e relatórios. O administrador vê apenas totais por categoria, nunca o texto que você digitou. Os links de compra podem ser de afiliados: podemos receber uma comissão se você comprar, sem custo adicional para você.</p>
       <p>Nenhum dado pessoal é compartilhado com parceiros comerciais. Ao gerar um cupom, o parceiro recebe apenas o código e a oferta. Você pode editar ou excluir tudo, e excluir sua conta inteira em Configurações, conforme a LGPD.</p>
       <p><button class="btn" data-close>Entendi</button></p>`);
   }
@@ -213,12 +214,13 @@
     };
   }
 
+  ICONS.shop = '<path d="M6 7h12l1 13H5z"/><path d="M9 7a3 3 0 0 1 6 0"/>';
   ICONS.task = '<path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/>';
   ICONS.more = '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>';
-  const NAV = [['inicio', 'Início', 'home'], ['ai', 'Gentleman AI', 'ai'], ['pessoas', 'Pessoas importantes', 'people'], ['calendario', 'Calendário', 'cal'], ['tarefas', 'Tarefas', 'task'], ['planejador', 'Planejador', 'plan'], ['mensagens', 'Mensagens', 'msg'], ['clube', 'Gentleman Club', 'club'], ['perfil', 'Meu perfil', 'user'], ['config', 'Configurações', 'cfg']];
+  const NAV = [['inicio', 'Início', 'home'], ['ai', 'Gentleman AI', 'ai'], ['pessoas', 'Pessoas importantes', 'people'], ['calendario', 'Calendário', 'cal'], ['tarefas', 'Tarefas', 'task'], ['planejador', 'Planejador', 'plan'], ['mensagens', 'Mensagens', 'msg'], ['achados', 'Achados Gentleman', 'shop'], ['clube', 'Gentleman Club', 'club'], ['perfil', 'Meu perfil', 'user'], ['config', 'Configurações', 'cfg']];
   const PRIMARY = ['inicio', 'ai', 'pessoas', 'calendario'];
   function shell() {
-    const nav = [...NAV]; if (S.profile.is_admin) nav.push(['admin', 'Administração', 'admin']);
+    const nav = [...NAV]; if (S.profile.is_admin) { nav.push(['admin', 'Administração', 'admin']); nav.push(['adminshop', 'Admin · Achados', 'shop']); }
     const link = ([k, l, i]) => `<a href="#${k}" class="${S.route === k ? 'on' : ''}">${ico(i)}<span>${l}</span></a>`;
     const short = { pessoas: 'Pessoas', ai: 'IA', calendario: 'Agenda' };
     const prim = nav.filter((n) => PRIMARY.includes(n[0])).map(([k, l, i]) => link([k, short[k] || l, i])).join('');
@@ -237,7 +239,7 @@
   async function render() {
     if (!S.user) return;
     const r = (location.hash || '#inicio').slice(1).split('?')[0];
-    S.route = VIEWS[r] && (r !== 'admin' || S.profile.is_admin) ? r : 'inicio';
+    S.route = VIEWS[r] && (!['admin', 'adminshop'].includes(r) || S.profile.is_admin) ? r : 'inicio';
     document.querySelectorAll('.modal').forEach((m) => m.remove());
     shell();
     const v = $('#view');
@@ -276,6 +278,7 @@
       <div class="grid" style="margin-top:1rem">
         <a class="card tile" href="#ai"><span class="ti">${ico('ai')}</span><h3>Gentleman AI</h3><p class="muted">Converse sobre uma situação e receba um caminho prático.</p></a>
         <a class="card tile" href="#planejador"><span class="ti">${ico('plan')}</span><h3>Planejar uma surpresa</h3><p class="muted">Ocasião, orçamento e gostos viram um plano exclusivo.</p></a>
+        <a class="card tile" href="#achados"><span class="ti">${ico('shop')}</span><h3>Achados Gentleman</h3><p class="muted">Diga o que procura e veja onde comprar.</p></a>
         <a class="card tile" href="#mensagens"><span class="ti">${ico('msg')}</span><h3>Escrever uma mensagem</h3><p class="muted">Três versões naturais, prontas para enviar.</p></a></div>
       <div id="pushbox" style="margin-top:1rem"></div>`;
     $('#pushbox').innerHTML = await pushCard(); bindPush($('#pushbox'));
@@ -563,6 +566,130 @@
     });
   };
 
+  // ---------- achados gentleman ----------
+  const BRL = (n) => (n == null ? null : Number(n).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }));
+  async function openShop(storeId, productId, q, searchId) {
+    const w = window.open('about:blank', '_blank');
+    try {
+      const { data, error } = await sb.rpc('shop_click', { p_store: storeId, p_product: productId, p_query: q || '', p_search: searchId || null });
+      if (error) throw error;
+      if (w) { w.opener = null; w.location.href = data; } else location.href = data;
+    } catch (e) { if (w) w.close(); toast(errMsg(e)); }
+  }
+  VIEWS.achados = async (v) => {
+    const [{ data: stores }, { data: recent }] = await Promise.all([sb.from('shop_stores').select('*').eq('active', true).order('name'), sb.from('shop_searches').select('id,query_text,created_at').order('created_at', { ascending: false }).limit(5)]);
+    v.innerHTML = head('Achados Gentleman', 'Encontramos o que você procura. As melhores escolhas para cada ocasião.') +
+      `<div class="card gold"><label for="sel_p" style="margin-top:0">Para quem é? (opcional)</label>${personSel()}
+      <label for="sq">O que você procura</label><textarea id="sq" rows="3" maxlength="500" placeholder="Ex.: Minha esposa gosta do perfume 1 Million. Quero dar de presente, de R$ 300 a R$ 500."></textarea>
+      <div class="row" style="margin-top:.7rem"><button class="btn" id="sgo">Encontrar</button></div><div id="sm"></div>
+      <p class="small muted">${S.profile.share_people_with_ai ? 'Se você escolher uma pessoa, gostos de consumo dela (perfume, marcas, estilo) ajudam a IA.' : 'O envio de dados de pessoas à IA está desativado nas Configurações.'} Uso de IA: ${S.aiUsed}/${plan().monthly_ai_limit} no mês.</p></div>
+      <div id="sres"></div>
+      ${recent && recent.length ? `<div class="card" style="margin-top:1rem"><h3>Buscas recentes</h3><div class="chips">${recent.map((r) => `<button class="chip" data-r="${esc(r.query_text)}">${esc(r.query_text.slice(0, 60))}</button>`).join('')}</div><p><button class="btn ghost sm" id="sclr">Apagar meu histórico de buscas</button></p></div>` : ''}`;
+    v.querySelectorAll('[data-r]').forEach((b) => b.onclick = () => { $('#sq').value = b.dataset.r; $('#sq').focus(); });
+    const sclr = $('#sclr'); if (sclr) sclr.onclick = () => confirmBox('Apagar todo o histórico de buscas?', async () => { await sb.from('shop_searches').delete().eq('user_id', S.user.id); render(); }, 'Apagar');
+    $('#sgo').onclick = async () => {
+      const text = $('#sq').value.trim(); const sm = $('#sm'); sm.innerHTML = '';
+      if (text.length < 3) return (sm.innerHTML = '<div class="msg err">Conte o que você procura.</div>');
+      const b = $('#sgo'); b.disabled = true; b.innerHTML = '<span class="spin"></span>'; $('#sres').innerHTML = '';
+      try {
+        const pid = $('#sel_p').value;
+        const out = await askAI('shop', [{ role: 'user', content: text }], pid);
+        let it = {}; try { it = JSON.parse((out.match(/\{[\s\S]*\}/) || ['{}'])[0]); } catch { it = {}; }
+        const q = String(it.search_query || [it.brand, it.product].filter(Boolean).join(' ') || text).slice(0, 120);
+        const min = Number.isFinite(Number(it.min_price)) && it.min_price !== null ? Number(it.min_price) : null;
+        const max = Number.isFinite(Number(it.max_price)) && it.max_price !== null ? Number(it.max_price) : null;
+        const kw = Array.isArray(it.keywords) ? it.keywords.join(' ') : '';
+        const ins = await sb.from('shop_searches').insert({ query_text: text.slice(0, 500), intent: { product: it.product || null, brand: it.brand || null, category: it.category || null } }).select('id').single();
+        const sid = ins.data ? ins.data.id : null;
+        const { data: prods, error } = await sb.rpc('shop_search', { p_text: q + ' ' + kw, p_min: min, p_max: max, p_category: it.category || null });
+        if (error) throw error;
+        // agrupa o mesmo produto em várias lojas para comparar
+        const groups = new Map();
+        (prods || []).forEach((p) => { const k = p.group_key || p.id; groups.set(k, [...(groups.get(k) || []), p]); });
+        const gl = [...groups.values()].map((g) => g.sort((x, y) => (x.price ?? 1e12) - (y.price ?? 1e12)));
+        const when = (d) => (d ? new Date(d + 'T12:00:00').toLocaleDateString('pt-BR') : null);
+        const offer = (p, best, i) => `<div class="offer ${i === 0 && best != null ? 'best' : ''}"><div><b>${esc(p.store_name)}</b>${i === 0 && best != null && gl.length ? ' <span class="tag ok">Melhor preço encontrado</span>' : ''}
+          <div class="small muted">${p.price != null ? `<span class="price">${BRL(p.price)}</span>${best != null && p.price > best ? ` · ${BRL(p.price - best)} acima` : ''}${p.price_checked_at ? ` · informado em ${when(p.price_checked_at)}` : ''}` : 'Preço: confira na loja'}${p.availability && p.availability !== 'consultar' ? ' · ' + esc(p.availability) : ''}${p.shipping_note ? ' · ' + esc(p.shipping_note) : ''}</div></div>
+          <button class="btn sm" data-o="${p.id}" data-st="${p.store_id}">Ver oferta</button></div>`;
+        const cards = gl.map((g) => { const f = g[0]; const best = f.price; return `<div class="card prod"><div class="pimg">${f.image_url ? `<img src="${esc(f.image_url)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ART.glass}</div>
+          <div class="pbody"><p class="eyebrow">${esc(f.brand || f.category || 'Produto')}</p><h3>${esc(f.name)}</h3>${g.map((p, i) => offer(p, best, i)).join('')}</div></div>`; }).join('');
+        const links = (stores || []).filter((s) => s.search_url_template).map((s) => `<div class="item"><div><b>${esc(s.name)}</b><div class="small muted">Abre a busca "${esc(q)}" na própria loja. O preço e o estoque são exibidos por ela.</div></div><button class="btn sm ghost" data-s="${s.id}">Buscar na loja</button></div>`).join('');
+        const chips = [it.product && `Produto: ${it.product}`, it.brand && `Marca: ${it.brand}`, it.category && `Categoria: ${it.category}`, it.for_person && `Para: ${it.for_person}`, (min != null || max != null) && `Faixa: ${min != null ? BRL(min) : 'qualquer'} a ${max != null ? BRL(max) : 'qualquer'}`].filter(Boolean);
+        $('#sres').innerHTML = `<div style="margin-top:1rem"><h2>${esc(it.intro || 'Encontramos algumas opções para você.')}</h2>
+          ${chips.length ? `<div class="chips" style="margin:.6rem 0 1rem">${chips.map((c) => `<span class="tag gold">${esc(c)}</span>`).join('')}</div><p class="small muted">Entendemos errado? Ajuste o texto acima e busque de novo.</p>` : ''}
+          ${cards ? `<div class="grid">${cards}</div>` : `<div class="empty"><b>Ainda não temos preços cadastrados para este pedido</b>Use as buscas nas lojas abaixo. Não inventamos preços nem estoque.</div>`}
+          ${links ? `<div class="card" style="margin-top:1rem"><h3>Pesquisar nas lojas</h3>${links}</div>` : '<div class="empty" style="margin-top:1rem"><b>Nenhuma loja ativa</b>O administrador ainda não ativou lojas.</div>'}
+          <p class="small muted" style="margin-top:1rem">Podemos receber uma comissão caso você compre por meio de nossos links, sem custo adicional para você. Preços de lojas mudam: confirme sempre o valor final na loja.</p></div>`;
+        $('#sres').querySelectorAll('[data-o]').forEach((x) => x.onclick = () => openShop(x.dataset.st, x.dataset.o, q, sid));
+        $('#sres').querySelectorAll('[data-s]').forEach((x) => x.onclick = () => openShop(x.dataset.s, null, q, sid));
+      } catch (e) { sm.innerHTML = `<div class="msg err">${esc(errMsg(e))}</div>`; }
+      b.disabled = false; b.textContent = 'Encontrar';
+    };
+  };
+
+  VIEWS.adminshop = async (v) => {
+    if (!S.profile.is_admin) return;
+    const days = Number(new URLSearchParams((location.hash.split('?')[1] || '')).get('d')) || 30;
+    const [rep, st, pr, cv] = await Promise.all([sb.rpc('shop_admin_report', { p_days: days }), sb.from('shop_stores').select('*').order('name'), sb.from('shop_products').select('*').order('created_at', { ascending: false }).limit(50), sb.from('shop_conversions').select('*').order('created_at', { ascending: false }).limit(30)]);
+    const r = rep.data || {}; const cm = r.commission || {}; const stores = st.data || [];
+    const cell = (x) => `<td>${esc(x)}</td>`;
+    v.innerHTML = head('Admin · Achados', 'Lojas, afiliados, produtos, cliques e comissões.', `<div class="row">${[7, 30, 90].map((d) => `<a class="chip ${d === days ? 'on' : ''}" href="#adminshop?d=${d}" style="text-decoration:none">${d} dias</a>`).join('')}</div>`) +
+      `<div class="grid kpis">${[['searches', 'buscas'], ['clicks', 'cliques em ofertas'], ['clicks_affiliate', 'cliques com link de afiliado']].map(([k, l]) => `<div class="card"><div class="stat">${r[k] ?? 0}</div><p class="muted">${l}</p></div>`).join('')}</div>
+      <div class="card" style="margin-top:1rem"><h3>Comissões registradas no período</h3><p class="small muted">Clique não é venda. Estes valores vêm das conversões que você registra abaixo, a partir dos relatórios das lojas.</p>
+        <div class="grid">${[['estimada', 'Receita estimada'], ['pendente', 'Comissões pendentes'], ['aprovada', 'Comissões aprovadas']].map(([k, l]) => `<div><div class="stat">${BRL(cm[k] || 0)}</div><p class="muted">${l}</p></div>`).join('')}</div></div>
+      <div class="grid" style="margin-top:1rem"><div class="card"><h3>Cliques por loja</h3>${(r.clicks_by_store || []).length ? r.clicks_by_store.map((x) => `<div class="item"><span>${esc(x.store)}</span><span class="tag gold">${x.clicks}</span></div>`).join('') : '<p class="muted small">Sem cliques ainda.</p>'}</div>
+        <div class="card"><h3>Categorias mais buscadas</h3>${(r.top_categories || []).length ? r.top_categories.map((x) => `<div class="item"><span>${esc(x.categoria)}</span><span class="tag">${x.buscas}</span></div>`).join('') : '<p class="muted small">Sem buscas ainda.</p>'}</div>
+        <div class="card"><h3>Produtos mais pesquisados</h3>${(r.top_products || []).length ? r.top_products.map((x) => `<div class="item"><span>${esc(x.produto)}</span><span class="tag">${x.buscas}</span></div>`).join('') : '<p class="muted small">Sem buscas ainda.</p>'}</div></div>
+      <div class="card" style="margin-top:1rem"><h3>Lojas e programas de afiliados</h3>
+        <p class="small muted">Cadastre o identificador do seu programa (ex.: a tag da Amazon Associates). Use <code>{query}</code>, <code>{query_slug}</code> e <code>{affiliate_id}</code> no modelo do link de busca. Sem identificador, o link abre a busca normal, sem comissão.</p>
+        ${stores.map((s) => `<div class="item"><div><b>${esc(s.name)}</b> <span class="tag ${s.active ? 'ok' : ''}">${s.active ? 'ativa' : 'inativa'}</span> <span class="tag ${s.affiliate_id ? 'gold' : ''}">${s.affiliate_id ? 'afiliado: ' + esc(s.affiliate_id) : 'sem afiliado'}</span><div class="small muted" style="word-break:break-all">${esc(s.search_url_template || 'sem busca por link')}</div></div><div class="row"><button class="btn sm ghost" data-se="${s.id}">Editar</button><button class="btn sm ghost" data-st="${s.id}" data-a="${s.active}">${s.active ? 'Desativar' : 'Ativar'}</button></div></div>`).join('')}
+        <p><button class="btn sm" id="ns">Nova loja</button></p></div>
+      <div class="card" style="margin-top:1rem"><h3>Catálogo de produtos (preços informados por você)</h3>
+        <p class="small muted">Só cadastre preços que você conferiu na loja e use o link de afiliado oficial. A data de conferência aparece para o usuário. Use o mesmo "grupo" em lojas diferentes para o app comparar o mesmo produto.</p>
+        ${(pr.data || []).map((p) => `<div class="item"><div><b>${esc(p.name)}</b> <span class="tag">${esc((stores.find((s) => s.id === p.store_id) || {}).name || '')}</span><div class="small muted">${p.price != null ? BRL(p.price) : 'sem preço'}${p.price_checked_at ? ' · conferido em ' + new Date(p.price_checked_at + 'T12:00:00').toLocaleDateString('pt-BR') : ''}</div></div><div class="row"><button class="btn sm ghost" data-pt="${p.id}" data-a="${p.active}">${p.active ? 'Desativar' : 'Ativar'}</button><button class="btn sm danger" data-pd="${p.id}">Excluir</button></div></div>`).join('') || '<p class="muted small">Nenhum produto cadastrado.</p>'}
+        <p><button class="btn sm" id="np">Novo produto</button></p></div>
+      <div class="card" style="margin-top:1rem"><h3>Conversões e comissões</h3>
+        <p class="small muted">Registre aqui as vendas confirmadas nos relatórios das lojas. Nada é marcado como venda automaticamente.</p>
+        ${(cv.data || []).length ? `<div class="scroll"><table><tr><th>Quando</th><th>Loja</th><th>Pedido</th><th>Comissão</th><th>Situação</th></tr>${cv.data.map((c) => `<tr>${cell(new Date(c.created_at).toLocaleDateString('pt-BR'))}${cell((stores.find((s) => s.id === c.store_id) || {}).name || '')}${cell(c.order_ref || '')}${cell(BRL(c.commission_amount))}<td><select data-cs="${c.id}" style="width:auto">${['estimada', 'pendente', 'aprovada', 'cancelada'].map((x) => `<option ${x === c.status ? 'selected' : ''}>${x}</option>`).join('')}</select></td></tr>`).join('')}</table></div>` : '<p class="muted small">Nenhuma conversão registrada.</p>'}
+        <p><button class="btn sm" id="nc">Registrar conversão</button></p></div>
+      <div class="card" style="margin-top:1rem"><h3>Integrações automáticas (preço em tempo real)</h3><p class="small muted">Dependem de aprovação e credenciais das plataformas (por exemplo API de produtos da Amazon, programa de afiliados do Mercado Livre, redes como Awin ou Lomadee para Magalu e Beleza na Web). Quando você as tiver, cada loja ganha seu próprio adaptador sem mudar o resto do app. Até lá, use o catálogo acima e os links de busca.</p></div>`;
+    const done = async (q, msg) => { const { error } = await q; if (error) return toast(errMsg(error)); toast(msg); render(); };
+    const nz = (x) => (x === '' || x == null ? null : x);
+    v.querySelectorAll('[data-st]').forEach((x) => x.onclick = () => done(sb.from('shop_stores').update({ active: x.dataset.a !== 'true' }).eq('id', x.dataset.st), 'Loja atualizada.'));
+    v.querySelectorAll('[data-pt]').forEach((x) => x.onclick = () => done(sb.from('shop_products').update({ active: x.dataset.a !== 'true' }).eq('id', x.dataset.pt), 'Produto atualizado.'));
+    v.querySelectorAll('[data-pd]').forEach((x) => x.onclick = () => confirmBox('Excluir este produto?', () => done(sb.from('shop_products').delete().eq('id', x.dataset.pd), 'Produto excluído.')));
+    v.querySelectorAll('[data-cs]').forEach((x) => x.onchange = () => done(sb.from('shop_conversions').update({ status: x.value }).eq('id', x.dataset.cs), 'Situação atualizada.'));
+    const storeForm = (s) => adminForm(s ? 'Editar loja' : 'Nova loja', [['n', 'Nome da loja'], ['a', 'Identificador de afiliado (opcional)'], ['t', 'Modelo do link de busca (https://...)'], ['w', 'Rede ou programa (opcional)']], (f) => {
+      const row = { name: f.n, affiliate_id: nz(f.a), search_url_template: nz(f.t), affiliate_network: nz(f.w) };
+      if (!s) row.slug = f.n.toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'loja';
+      done(s ? sb.from('shop_stores').update(row).eq('id', s.id) : sb.from('shop_stores').insert(row), 'Loja salva.');
+    }, s ? [s.name, s.affiliate_id || '', s.search_url_template || '', s.affiliate_network || ''] : null);
+    $('#ns').onclick = () => storeForm(null);
+    v.querySelectorAll('[data-se]').forEach((x) => x.onclick = () => storeForm(stores.find((s) => s.id === x.dataset.se)));
+    $('#np').onclick = () => {
+      if (!stores.length) return toast('Cadastre uma loja primeiro.');
+      const m = modal(`<h2>Novo produto</h2><form novalidate><label for="p_s">Loja</label><select id="p_s">${stores.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select>
+        <label for="p_n">Nome do produto</label><input id="p_n"><div class="grid2"><div><label for="p_b">Marca</label><input id="p_b"></div><div><label for="p_c">Categoria</label><input id="p_c" placeholder="perfumes, relógios..."></div>
+        <div><label for="p_p">Preço (R$)</label><input id="p_p" type="number" step="0.01" min="0"></div><div><label for="p_d">Data em que conferiu o preço</label><input id="p_d" type="date"></div>
+        <div><label for="p_g">Grupo (mesmo produto em outras lojas)</label><input id="p_g" placeholder="ex.: 1-million-100ml"></div><div><label for="p_k">Palavras-chave</label><input id="p_k"></div></div>
+        <label for="p_u">Link de afiliado oficial (https://)</label><input id="p_u"><label for="p_i">Link da imagem (https://, opcional)</label><input id="p_i">
+        <label for="p_f">Frete ou entrega (opcional)</label><input id="p_f"><div id="pm2"></div><div class="row" style="margin-top:1rem"><button class="btn">Salvar</button><button type="button" class="btn ghost" data-close>Cancelar</button></div></form>`);
+      $('form', m).onsubmit = async (e) => {
+        e.preventDefault(); const g = (i) => $('#' + i, m).value.trim();
+        const bad = (t) => ($('#pm2', m).innerHTML = `<div class="msg err">${t}</div>`);
+        if (!g('p_n')) return bad('Informe o nome.'); if (!/^https:\/\//i.test(g('p_u'))) return bad('O link de compra precisa começar com https://.');
+        if (g('p_i') && !/^https:\/\//i.test(g('p_i'))) return bad('O link da imagem precisa começar com https://.');
+        const row = { store_id: g('p_s'), name: g('p_n'), brand: nz(g('p_b')), category: nz(g('p_c')), price: g('p_p') === '' ? null : Number(g('p_p')), price_checked_at: nz(g('p_d')), group_key: nz(g('p_g')), keywords: nz(g('p_k')), url: g('p_u'), image_url: nz(g('p_i')), shipping_note: nz(g('p_f')) };
+        const { error } = await sb.from('shop_products').insert(row); if (error) return bad(esc(errMsg(error)));
+        m.remove(); toast('Produto cadastrado.'); render();
+      };
+    };
+    $('#nc').onclick = () => adminForm('Registrar conversão', [['o', 'Código do pedido (da loja)'], ['v', 'Comissão em R$'], ['s', 'Situação (estimada, pendente, aprovada, cancelada)'], ['l', 'Loja (nome exato)']], (f) => {
+      const s = stores.find((x) => x.name.toLowerCase() === f.l.toLowerCase()); const stt = ['estimada', 'pendente', 'aprovada', 'cancelada'].includes(f.s.toLowerCase()) ? f.s.toLowerCase() : 'pendente';
+      done(sb.from('shop_conversions').insert({ order_ref: f.o, commission_amount: Number(String(f.v).replace(',', '.')) || 0, status: stt, store_id: s ? s.id : null }), 'Conversão registrada.');
+    });
+  };
+
   // ---------- perfil ----------
   VIEWS.perfil = async (v) => {
     v.innerHTML = head('Meu perfil') + `<div class="card"><form id="pf" novalidate><label for="n">Nome</label><input id="n" value="${esc(S.profile.full_name)}"><label for="e">E-mail</label><input id="e" value="${esc(S.profile.email)}" disabled>
@@ -644,8 +771,8 @@
     $('#catb').onclick = () => { const n = $('#cat').value.trim(); if (n) done(sb.from('categories').insert({ name: n }), 'Categoria adicionada.'); };
     v.querySelectorAll('[data-cat]').forEach((x) => x.onclick = (e) => { e.preventDefault(); done(sb.from('categories').delete().eq('id', x.dataset.cat), 'Categoria removida.'); });
   };
-  function adminForm(title, fields, onOk) {
-    const m = modal(`<h2>${title}</h2><form novalidate>${fields.map(([k, l]) => `<label for="af_${k}">${l}</label><input id="af_${k}">`).join('')}<div class="row" style="margin-top:1rem"><button class="btn">Salvar</button><button type="button" class="btn ghost" data-close>Cancelar</button></div></form>`);
+  function adminForm(title, fields, onOk, initial) {
+    const m = modal(`<h2>${title}</h2><form novalidate>${fields.map(([k, l], i) => `<label for="af_${k}">${l}</label><input id="af_${k}" value="${esc(initial ? initial[i] : '')}">`).join('')}<div class="row" style="margin-top:1rem"><button class="btn">Salvar</button><button type="button" class="btn ghost" data-close>Cancelar</button></div></form>`);
     $('form', m).onsubmit = (e) => { e.preventDefault(); const f = {}; fields.forEach(([k]) => (f[k] = $('#af_' + k, m).value.trim())); if (!f[fields[0][0]]) return toast('Preencha o primeiro campo.'); m.remove(); onOk(f); };
   }
 
