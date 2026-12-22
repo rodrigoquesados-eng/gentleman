@@ -62,8 +62,8 @@
   // ---------- autenticação ----------
   function authView(mode = 'login', note = '') {
     const t = { login: 'Entrar', signup: 'Criar conta', forgot: 'Recuperar senha', recovery: 'Nova senha' }[mode];
-    app.innerHTML = `<div class="auth"><div class="authart a1">${ART.watch}</div><div class="authart a2">${ART.glass}</div><div class="card">
-      <div class="brand"><span class="logo">GENTLEMAN</span><p>Esteja presente. Demonstre. Surpreenda.</p></div>
+    app.innerHTML = `<div class="auth"><div class="card">
+      <div class="brand"><img class="mark" src="img/logo.png" alt=""><span class="logo">GENTLEMAN</span><p class="brandline">ATENÇÃO · PRESENÇA · AÇÃO</p><p class="tagline">Esteja presente. Demonstre. Surpreenda.</p></div>
       <h2>${t}</h2>
       <form id="af" novalidate>
         ${mode === 'signup' ? '<label for="nm">Seu nome</label><input id="nm" autocomplete="name" required>' : ''}
@@ -136,6 +136,7 @@
     if (p.error) throw p.error;
     S.profile = p.data; S.people = pe.data || []; S.events = ev.data || []; S.plans = pl.data || [];
     const u = await sb.rpc('ai_usage_this_month'); S.aiUsed = u.data || 0;
+    await signUrls([S.profile.avatar_path, ...S.people.map((x) => x.photo_path)]);
   }
   const plan = () => S.plans.find((x) => x.id === S.profile.plan_id) || { name: 'Free', monthly_ai_limit: 20 };
   const person = (id) => S.people.find((p) => p.id === id);
@@ -161,6 +162,65 @@
   const dueTxt = (d) => (d === 0 ? 'Hoje' : d === 1 ? 'Amanhã' : `Em ${d} dias`);
 
   // ---------- shell ----------
+  // ---------- fotos (perfil e pessoas) ----------
+  const PH = { ai: 'realize', pessoas: 'cuide', planejador: 'planeje', mensagens: 'surpreenda', achados: 'evolua', clube: 'conecte' };
+  S.urls = {};
+  async function signUrls(paths) {
+    const need = [...new Set(paths.filter((p) => p && !S.urls[p]))];
+    if (!need.length) return;
+    const { data } = await sb.storage.from('photos').createSignedUrls(need, 3600);
+    (data || []).forEach((d) => { if (d.signedUrl && d.path) S.urls[d.path] = d.signedUrl; });
+  }
+  const initialsOf = (n) => String(n || '?').split(' ').filter(Boolean).map((s) => s[0]).slice(0, 2).join('').toUpperCase();
+  const avatar = (path, name, cls = '') => (path && S.urls[path] ? `<span class="avatar ${cls}"><img src="${esc(S.urls[path])}" alt=""></span>` : `<span class="avatar ${cls}">${esc(initialsOf(name))}</span>`);
+  function resizePhoto(file, max = 640) {
+    return new Promise((res, rej) => {
+      if (!/^image\/(jpeg|png|webp)$/.test(file.type)) return rej(new Error('Use uma foto JPG, PNG ou WebP.'));
+      if (file.size > 15 * 1024 * 1024) return rej(new Error('A foto é muito grande (máximo de 15 MB).'));
+      const img = new Image(); const url = URL.createObjectURL(file);
+      img.onload = () => {
+        URL.revokeObjectURL(url);
+        const s = Math.min(1, max / Math.max(img.width, img.height)); const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(img.width * s)); c.height = Math.max(1, Math.round(img.height * s));
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        c.toBlob((b) => (b ? res(b) : rej(new Error('Não foi possível processar a foto.'))), 'image/jpeg', 0.85);
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('Não foi possível ler esta imagem.')); };
+      img.src = url;
+    });
+  }
+  async function uploadPhoto(blob) {
+    const path = `${S.user.id}/${crypto.randomUUID()}.jpg`;
+    const { error } = await sb.storage.from('photos').upload(path, blob, { contentType: 'image/jpeg', upsert: false });
+    if (error) throw error;
+    await signUrls([path]); return path;
+  }
+  async function dropPhoto(path) { if (path) { await sb.storage.from('photos').remove([path]); delete S.urls[path]; } }
+  function photoFieldHTML(id, path, name) {
+    return `<div class="photofield"><div id="${id}_pv">${avatar(path, name, 'lg')}</div><div><input type="file" id="${id}_f" accept="image/jpeg,image/png,image/webp" hidden>
+      <button type="button" class="btn ghost sm" id="${id}_b">Escolher foto</button> <button type="button" class="btn danger sm" id="${id}_r" ${path ? '' : 'hidden'}>Remover</button>
+      <p class="small muted" style="margin:.4rem 0 0">JPG, PNG ou WebP. A foto é reduzida automaticamente e fica privada na sua conta.</p><div id="${id}_m"></div></div></div>`;
+  }
+  function bindPhotoField(root, id, name) {
+    const st = { blob: null, remove: false };
+    const f = $('#' + id + '_f', root), pv = $('#' + id + '_pv', root), rm = $('#' + id + '_r', root);
+    $('#' + id + '_b', root).onclick = () => f.click();
+    f.onchange = async () => {
+      const file = f.files[0]; if (!file) return;
+      try { st.blob = await resizePhoto(file); st.remove = false; pv.innerHTML = `<span class="avatar lg"><img src="${URL.createObjectURL(st.blob)}" alt=""></span>`; rm.hidden = false; $('#' + id + '_m', root).innerHTML = ''; }
+      catch (e) { $('#' + id + '_m', root).innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
+      f.value = '';
+    };
+    rm.onclick = () => { st.blob = null; st.remove = true; pv.innerHTML = avatar(null, name, 'lg'); rm.hidden = true; };
+    return st;
+  }
+  // devolve o novo caminho, null (removida) ou undefined (sem mudança)
+  async function applyPhoto(st, oldPath) {
+    if (st.blob) { const p = await uploadPhoto(st.blob); if (oldPath) await dropPhoto(oldPath); return p; }
+    if (st.remove) { if (oldPath) await dropPhoto(oldPath); return null; }
+    return undefined;
+  }
+
   // ---------- ilustrações originais (traço dourado) ----------
   const ART = {
     watch: '<svg viewBox="0 0 240 240" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><rect x="86" y="6" width="68" height="40" rx="10"/><rect x="86" y="194" width="68" height="40" rx="10"/><circle cx="120" cy="120" r="78"/><circle cx="120" cy="120" r="68"/><circle cx="120" cy="120" r="3" fill="currentColor"/>' +
@@ -225,13 +285,13 @@
     const short = { pessoas: 'Pessoas', ai: 'IA', calendario: 'Agenda' };
     const prim = nav.filter((n) => PRIMARY.includes(n[0])).map(([k, l, i]) => link([k, short[k] || l, i])).join('');
     const initials = (S.profile.full_name || '?').split(' ').map((s) => s[0]).slice(0, 2).join('').toUpperCase();
-    app.innerHTML = `<div class="shell"><aside class="side"><span class="logo">GENTLEMAN</span><span class="rule"></span><nav class="nav">${nav.map(link).join('')}</nav>
-      <a class="chipuser" href="#perfil"><span class="av">${esc(initials)}</span><span><b>${esc((S.profile.full_name || '').split(' ')[0])}</b><small>${esc(plan().name)}</small></span></a></aside>
+    app.innerHTML = `<div class="shell"><aside class="side"><a class="brand-side" href="#inicio"><img class="mark" src="img/logo.png" alt=""><span class="logo">GENTLEMAN</span></a><span class="rule" style="margin-top:.9rem"></span><nav class="nav">${nav.map(link).join('')}</nav>
+      <a class="chipuser" href="#perfil">${avatar(S.profile.avatar_path, S.profile.full_name)}<span><b>${esc((S.profile.full_name || '').split(' ')[0])}</b><small>${esc(plan().name)}</small></span></a></aside>
       <main class="main" id="view" tabindex="-1"></main></div>
       <nav class="bottom" aria-label="Navegação">${prim}<a href="#" id="more" class="${PRIMARY.includes(S.route) ? '' : 'on'}">${ico('more')}<span>Mais</span></a></nav>`;
     $('#more').onclick = (e) => {
       e.preventDefault();
-      const m = modal(`<div class="sheet-title">Mais opções</div><div class="sheet">${nav.filter((n) => !PRIMARY.includes(n[0])).map(([k, l, i]) => `<a href="#${k}" data-close>${ico(i)}<span>${l}</span></a>`).join('')}</div>`);
+      const m = modal(`<div class="sheet-title">Mais opções</div><div class="sheet">${nav.filter((n) => !PRIMARY.includes(n[0])).map(([k, l, i]) => `<a href="#${k}" data-close>${PH[k] ? `<span class="th" style="background-image:url(img/${PH[k]}.jpg)"></span>` : ico(i)}<span>${l}</span></a>`).join('')}</div>`);
       m.classList.add('bottomsheet');
     };
   }
@@ -243,7 +303,7 @@
     document.querySelectorAll('.modal').forEach((m) => m.remove());
     shell();
     const v = $('#view');
-    try { await VIEWS[S.route](v); } catch (e) { v.innerHTML = `<div class="msg err">Não foi possível carregar esta área. ${esc(errMsg(e))}</div>`; }
+    try { await VIEWS[S.route](v); const tp = v.querySelector('.top'); if (tp && PH[S.route]) tp.insertAdjacentHTML('beforeend', `<div class="headphoto" style="background-image:url(img/${PH[S.route]}.jpg)" role="img" aria-label=""></div>`); } catch (e) { v.innerHTML = `<div class="msg err">Não foi possível carregar esta área. ${esc(errMsg(e))}</div>`; }
     window.scrollTo(0, 0);
   }
   const head = (t, sub, extra = '') => `<div class="top"><div><h1>${t}</h1>${sub ? `<p class="muted">${sub}</p>` : ''}</div>${extra}</div>`;
@@ -263,10 +323,10 @@
     const { data: openTasks } = await sb.from('tasks').select('id,title,due_date').eq('done', false).order('due_date', { ascending: true, nullsFirst: false }).limit(3);
     v.innerHTML = `<div class="hello"><p class="eyebrow">${greet}</p><h1>${esc(name)}</h1></div>` +
       (quote ? `<figure class="quote"><blockquote>${esc(quote)}</blockquote><figcaption>Frase da hora</figcaption></figure>` : '') +
-      (next ? `<section class="hero"><div class="art">${ART.watch}</div><div class="count"><span class="num">${next.diff}</span><span class="unit">${next.diff === 1 ? 'dia' : 'dias'}</span></div>
+      (next ? `<section class="hero"><div class="art"><img src="img/relogio.jpg" alt=""></div><div class="count"><span class="num">${next.diff}</span><span class="unit">${next.diff === 1 ? 'dia' : 'dias'}</span></div>
         <div class="heroTxt"><p class="eyebrow">Próximo momento importante</p><h2>${esc(next.title)}</h2><p class="muted">${fmt(next.date)}</p>
         <div class="row"><a class="btn" href="#planejador${next.who ? '?p=' + next.who.id : ''}">Planejar surpresa</a><a class="btn ghost" href="#mensagens">Escrever mensagem</a></div></div></section>` :
-        `<section class="hero"><div class="art">${ART.watch}</div><div class="heroTxt"><p class="eyebrow">Comece por aqui</p><h2>Cadastre quem importa para você</h2><p class="muted">Com as datas e os gostos de cada pessoa, o Gentleman avisa e sugere algo exclusivo.</p><div class="row"><a class="btn" href="#pessoas">Cadastrar pessoa</a></div></div></section>`) +
+        `<section class="hero"><div class="art"><img src="img/relogio.jpg" alt=""></div><div class="heroTxt"><p class="eyebrow">Comece por aqui</p><h2>Cadastre quem importa para você</h2><p class="muted">Com as datas e os gostos de cada pessoa, o Gentleman avisa e sugere algo exclusivo.</p><div class="row"><a class="btn" href="#pessoas">Cadastrar pessoa</a></div></div></section>`) +
       (alerts.length ? `<div class="card gold" style="margin-top:1rem"><h3>Lembretes de hoje</h3>${alerts.map((o) => `<div class="item"><div><b>${esc(o.title)}</b><div class="small muted">${dueTxt(o.diff)} · ${fmt(o.date)}</div></div><a class="btn sm" href="#planejador${o.who ? '?p=' + o.who.id : ''}">Planejar</a></div>`).join('')}</div>` : '') +
       `<div class="grid kpis">
         <div class="card"><div class="stat">${S.people.length}</div><p class="muted">pessoas importantes</p></div>
@@ -276,10 +336,10 @@
         <div class="card"><h3>Próximos acontecimentos</h3>${occ.length ? occ.slice(0, 5).map((o) => `<div class="item"><div><b>${esc(o.title)}</b><div class="small muted">${fmt(o.date)}</div></div><span class="tag ${o.diff <= 7 ? 'gold' : ''}">${dueTxt(o.diff)}</span></div>`).join('') : '<p class="muted small">Nada nos próximos 60 dias.</p>'}</div>
         <div class="card"><h3>Tarefas em aberto</h3>${openTasks && openTasks.length ? openTasks.map((t) => `<div class="item"><div><b>${esc(t.title)}</b>${t.due_date ? `<div class="small muted">${fmt(pd(t.due_date))}</div>` : ''}</div></div>`).join('') + '<p style="margin-top:.6rem"><a class="btn sm ghost" href="#tarefas">Ver todas</a></p>' : '<p class="muted small">Nenhuma tarefa. Crie uma por texto ou por voz.</p><p><a class="btn sm ghost" href="#tarefas">Criar tarefa</a></p>'}</div></div>
       <div class="grid" style="margin-top:1rem">
-        <a class="card tile" href="#ai"><span class="ti">${ico('ai')}</span><h3>Gentleman AI</h3><p class="muted">Converse sobre uma situação e receba um caminho prático.</p></a>
-        <a class="card tile" href="#planejador"><span class="ti">${ico('plan')}</span><h3>Planejar uma surpresa</h3><p class="muted">Ocasião, orçamento e gostos viram um plano exclusivo.</p></a>
-        <a class="card tile" href="#achados"><span class="ti">${ico('shop')}</span><h3>Achados Gentleman</h3><p class="muted">Diga o que procura e veja onde comprar.</p></a>
-        <a class="card tile" href="#mensagens"><span class="ti">${ico('msg')}</span><h3>Escrever uma mensagem</h3><p class="muted">Três versões naturais, prontas para enviar.</p></a></div>
+        <a class="card tile photo" href="#ai" style="--ph:url(img/realize.jpg)"><h3>Gentleman AI</h3><p class="muted">Converse sobre uma situação e receba um caminho prático.</p></a>
+        <a class="card tile photo" href="#planejador" style="--ph:url(img/planeje.jpg)"><h3>Planejar uma surpresa</h3><p class="muted">Ocasião, orçamento e gostos viram um plano exclusivo.</p></a>
+        <a class="card tile photo" href="#achados" style="--ph:url(img/evolua.jpg)"><h3>Achados Gentleman</h3><p class="muted">Diga o que procura e veja onde comprar.</p></a>
+        <a class="card tile photo" href="#mensagens" style="--ph:url(img/surpreenda.jpg)"><h3>Escrever uma mensagem</h3><p class="muted">Três versões naturais, prontas para enviar.</p></a></div>
       <div id="pushbox" style="margin-top:1rem"></div>`;
     $('#pushbox').innerHTML = await pushCard(); bindPush($('#pushbox'));
   };
@@ -295,7 +355,7 @@
   const PF = PG.flatMap((g) => g[1]);
   VIEWS.pessoas = async (v) => {
     v.innerHTML = head('Pessoas importantes', 'Quanto mais o Gentleman souber, mais pessoal fica cada sugestão.', '<button class="btn" id="np">Adicionar pessoa</button>') +
-      (S.people.length ? `<div class="grid">${S.people.map((p) => `<div class="card"><h3>${esc(p.name)}</h3><div class="chips"><span class="tag gold">${esc(p.relationship)}</span>${p.birth_date ? `<span class="tag">${fmt(pd(p.birth_date))}</span>` : ''}</div>
+      (S.people.length ? `<div class="grid">${S.people.map((p) => `<div class="card"><div class="person-h">${avatar(p.photo_path, p.name)}<h3>${esc(p.name)}</h3></div><div class="chips"><span class="tag gold">${esc(p.relationship)}</span>${p.birth_date ? `<span class="tag">${fmt(pd(p.birth_date))}</span>` : ''}</div>
         <p class="small muted">${esc((p.likes || p.hobbies || 'Sem gostos cadastrados').slice(0, 90))}</p>
         <div class="row"><button class="btn sm ghost" data-v="${p.id}">Ver histórico</button><button class="btn sm ghost" data-e="${p.id}">Editar</button><button class="btn sm danger" data-d="${p.id}">Excluir</button></div></div>`).join('')}</div>` :
         `<div class="empty"><b>Ninguém cadastrado ainda</b>Comece por quem mais importa: sua esposa, sua mãe, seu melhor amigo.<p><button class="btn sm" id="np2">Adicionar primeira pessoa</button></p></div>`);
@@ -304,25 +364,29 @@
     v.querySelectorAll('[data-e]').forEach((b) => b.onclick = () => open(b.dataset.e));
     v.querySelectorAll('[data-v]').forEach((b) => b.onclick = () => personHistory(b.dataset.v));
     v.querySelectorAll('[data-d]').forEach((b) => b.onclick = () => confirmBox('Excluir esta pessoa? Eventos e planos ligados a ela perdem o vínculo.', async () => {
-      const { error } = await sb.from('people').delete().eq('id', b.dataset.d); if (error) return toast(errMsg(error));
+      const old = person(b.dataset.d); const { error } = await sb.from('people').delete().eq('id', b.dataset.d); if (error) return toast(errMsg(error));
+      if (old && old.photo_path) await dropPhoto(old.photo_path);
       toast('Pessoa excluída.'); await loadAll(); render();
     }));
   };
   function personForm(id) {
     const p = id ? person(id) : {};
     const m = modal(`<h2>${id ? 'Editar' : 'Nova'} pessoa</h2><form id="pf" novalidate>
+      ${photoFieldHTML('pp', p.photo_path, p.name)}
       <div class="grid2"><div><label for="f_name">Nome</label><input id="f_name" value="${esc(p.name)}" required></div>
       <div><label for="f_rel">Relação</label><select id="f_rel">${REL.map((r) => `<option ${r === p.relationship ? 'selected' : ''}>${r}</option>`).join('')}</select></div>
       <div><label for="f_bd">Data de nascimento</label><input id="f_bd" type="date" value="${esc(p.birth_date)}"></div>
       <div><label for="f_rd">Aniversário do relacionamento</label><input id="f_rd" type="date" value="${esc(p.relationship_date)}"></div></div>
       ${PG.map(([g, fs]) => `<h3 class="fgroup">${g}</h3>` + fs.map(([k, l]) => `<label for="f_${k}">${l}</label>${k === 'nickname' ? `<input id="f_${k}" value="${esc(p[k])}">` : `<textarea id="f_${k}" rows="2">${esc(p[k])}</textarea>`}`).join('')).join('')}
       <div id="pfm"></div><div class="row" style="margin-top:1rem"><button class="btn">Salvar</button><button type="button" class="btn ghost" data-close>Cancelar</button></div></form>`);
+    const ph = bindPhotoField(m, 'pp', p.name);
     $('#pf', m).onsubmit = async (e) => {
       e.preventDefault(); const g = (k) => $('#f_' + k, m).value.trim() || null;
       if (!g('name')) return ($('#pfm', m).innerHTML = '<div class="msg err">Informe o nome.</div>');
       if (!id && plan().max_people && S.people.length >= plan().max_people) return ($('#pfm', m).innerHTML = `<div class="msg err">O plano ${esc(plan().name)} permite até ${plan().max_people} pessoas.</div>`);
       const row = { name: g('name'), relationship: $('#f_rel', m).value, birth_date: g('bd'), relationship_date: g('rd') };
       PF.forEach(([k]) => (row[k] = g(k)));
+      try { const np = await applyPhoto(ph, p.photo_path); if (np !== undefined) row.photo_path = np; } catch (er) { return ($('#pfm', m).innerHTML = `<div class="msg err">Não foi possível enviar a foto: ${esc(errMsg(er))}</div>`); }
       const q = id ? sb.from('people').update(row).eq('id', id) : sb.from('people').insert(row);
       const { error } = await q; if (error) return ($('#pfm', m).innerHTML = `<div class="msg err">${esc(errMsg(error))}</div>`);
       m.remove(); toast('Pessoa salva.'); await loadAll(); render();
@@ -332,7 +396,7 @@
     const p = person(id);
     const [ev, pl, ms] = await Promise.all([sb.from('events').select('*').eq('person_id', id).order('event_date'), sb.from('plans').select('*').eq('person_id', id).order('created_at', { ascending: false }), sb.from('saved_messages').select('*').eq('person_id', id).order('created_at', { ascending: false })]);
     const list = (rows, f, empty) => rows.data && rows.data.length ? rows.data.map(f).join('') : `<p class="muted small">${empty}</p>`;
-    modal(`<h2>${esc(p.name)}</h2><h3>Datas e ocasiões</h3>${list(ev, (e) => `<div class="item"><span>${esc(e.title)}</span><span class="tag">${fmtShort(pd(e.event_date))}</span></div>`, 'Nenhuma data cadastrada.')}
+    modal(`<div class="person-h">${avatar(p.photo_path, p.name, 'lg')}<h2 style="margin:0">${esc(p.name)}</h2></div><h3>Datas e ocasiões</h3>${list(ev, (e) => `<div class="item"><span>${esc(e.title)}</span><span class="tag">${fmtShort(pd(e.event_date))}</span></div>`, 'Nenhuma data cadastrada.')}
       <h3>Planos</h3>${list(pl, (e) => `<div class="item"><span>${esc(e.occasion)}</span><span class="tag">${e.budget ? 'R$ ' + e.budget : ''}</span></div>`, 'Nenhum plano salvo.')}
       <h3>Mensagens</h3>${list(ms, (e) => `<div class="item"><span class="small">${esc(e.content.slice(0, 120))}</span><span class="tag">${esc(e.category)}</span></div>`, 'Nenhuma mensagem salva.')}
       <p><button class="btn" data-close>Fechar</button></p>`);
@@ -692,10 +756,17 @@
 
   // ---------- perfil ----------
   VIEWS.perfil = async (v) => {
-    v.innerHTML = head('Meu perfil') + `<div class="card"><form id="pf" novalidate><label for="n">Nome</label><input id="n" value="${esc(S.profile.full_name)}"><label for="e">E-mail</label><input id="e" value="${esc(S.profile.email)}" disabled>
+    v.innerHTML = head('Meu perfil') + `<div class="card"><form id="pf" novalidate>${photoFieldHTML('av', S.profile.avatar_path, S.profile.full_name)}<label for="n">Nome</label><input id="n" value="${esc(S.profile.full_name)}"><label for="e">E-mail</label><input id="e" value="${esc(S.profile.email)}" disabled>
       <p><span class="tag gold">${esc(plan().name)}</span></p><div id="pm"></div><p><button class="btn">Salvar perfil</button></p></form></div>
       <div class="card" style="margin-top:1rem"><h3>Alterar senha</h3><form id="pw" novalidate><label for="p1">Nova senha</label><input id="p1" type="password" minlength="8" autocomplete="new-password"><label for="p2">Repita a nova senha</label><input id="p2" type="password" autocomplete="new-password"><div id="pwm"></div><p><button class="btn ghost">Alterar senha</button></p></form></div>`;
-    $('#pf').onsubmit = async (e) => { e.preventDefault(); const n = $('#n').value.trim(); if (!n) return ($('#pm').innerHTML = '<div class="msg err">Informe o nome.</div>'); const { error } = await sb.from('profiles').update({ full_name: n }).eq('id', S.user.id); if (error) return ($('#pm').innerHTML = `<div class="msg err">${esc(errMsg(error))}</div>`); S.profile.full_name = n; toast('Perfil atualizado.'); };
+    const avs = bindPhotoField(v, 'av', S.profile.full_name);
+    $('#pf').onsubmit = async (e) => {
+      e.preventDefault(); const n = $('#n').value.trim(); if (!n) return ($('#pm').innerHTML = '<div class="msg err">Informe o nome.</div>');
+      const row = { full_name: n };
+      try { const np = await applyPhoto(avs, S.profile.avatar_path); if (np !== undefined) row.avatar_path = np; } catch (er) { return ($('#pm').innerHTML = `<div class="msg err">Não foi possível enviar a foto: ${esc(errMsg(er))}</div>`); }
+      const { error } = await sb.from('profiles').update(row).eq('id', S.user.id); if (error) return ($('#pm').innerHTML = `<div class="msg err">${esc(errMsg(error))}</div>`);
+      Object.assign(S.profile, row); toast('Perfil atualizado.'); render();
+    };
     $('#pw').onsubmit = async (e) => { e.preventDefault(); const a = $('#p1').value, b = $('#p2').value; const m = $('#pwm'); if (a.length < 8) return (m.innerHTML = '<div class="msg err">Mínimo de 8 caracteres.</div>'); if (a !== b) return (m.innerHTML = '<div class="msg err">As senhas não conferem.</div>'); const { error } = await sb.auth.updateUser({ password: a }); if (error) return (m.innerHTML = `<div class="msg err">${esc(traduz(errMsg(error)))}</div>`); m.innerHTML = '<div class="msg ok">Senha alterada.</div>'; $('#p1').value = $('#p2').value = ''; };
   };
 
@@ -731,6 +802,7 @@
     $('#pv').onclick = privacyModal;
     $('#lo').onclick = async () => { await sb.auth.signOut(); };
     $('#del').onclick = () => confirmBox('Excluir sua conta apaga todos os seus dados de forma permanente. Deseja continuar?', async () => {
+      try { const { data: fl } = await sb.storage.from('photos').list(S.user.id, { limit: 1000 }); if (fl && fl.length) await sb.storage.from('photos').remove(fl.map((f) => S.user.id + '/' + f.name)); } catch { /* segue com a exclusão */ }
       const { error } = await sb.rpc('delete_my_account'); if (error) return toast(errMsg(error));
       await sb.auth.signOut(); toast('Conta excluída.');
     }, 'Excluir minha conta');
